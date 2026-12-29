@@ -1,0 +1,312 @@
+import * as THREE from 'three';
+
+const textureCache = new Map();
+
+function canUseCanvas() {
+  return typeof document !== 'undefined' && typeof document.createElement === 'function';
+}
+
+function makeCanvas(w, h) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  return { canvas, ctx: canvas.getContext('2d') };
+}
+
+function finishTexture(canvas, { srgb = true, repeat = false } = {}) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  if (repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates procedural 512x512 aircraft skin panel texture set ({ map, bumpMap, emissiveMap? }).
+ * Returns null textures gracefully under Node/Vitest where document is absent.
+ */
+export function createPanelTexture(opts = {}) {
+  const key = `panel:${JSON.stringify(opts)}`;
+  if (textureCache.has(key)) return textureCache.get(key);
+  if (!canUseCanvas()) return { map: null, bumpMap: null, emissiveMap: null };
+
+  const {
+    base = '#d9dfe6',
+    secondary = null,
+    accent = '#1f5c99',
+    accent2 = null,
+    seamColor = 'rgba(20, 28, 38, 0.24)',
+    rivetColor = 'rgba(20, 28, 38, 0.16)',
+    weathering = 0.08,
+    reg = '',
+    windows = false,
+    cockpitStripe = false
+  } = opts;
+
+  const size = 512;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const { canvas: bumpCanvas, ctx: bctx } = makeCanvas(size, size);
+  let emitCanvas = null;
+  let ectx = null;
+
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  // Subtle two-tone metallic panel shading (e.g. stealth fighter camouflage patches)
+  if (secondary) {
+    ctx.fillStyle = secondary;
+    ctx.fillRect(0, 0, size * 0.5, size * 0.35);
+    ctx.fillRect(size * 0.35, size * 0.48, size * 0.65, size * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(0, size * 0.72);
+    ctx.lineTo(size * 0.48, size * 0.65);
+    ctx.lineTo(size * 0.38, size);
+    ctx.lineTo(0, size);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Subtle horizontal & vertical weathering streaks
+  if (weathering > 0) {
+    for (let i = 0; i < 65; i++) {
+      const y = (i * 73) % size;
+      const h = 4 + (i * 19) % 16;
+      ctx.fillStyle = i % 2 === 0
+        ? `rgba(255,255,255,${weathering * 0.45})`
+        : `rgba(18,24,32,${weathering * 0.6})`;
+      ctx.fillRect(0, y, size, h);
+    }
+  }
+
+  // Livery cheatlines / stripes
+  if (accent && !secondary) {
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, Math.round(size * 0.47), size, Math.round(size * 0.08));
+    if (accent2) {
+      ctx.fillStyle = accent2;
+      ctx.fillRect(0, Math.round(size * 0.56), size, Math.round(size * 0.025));
+    }
+  }
+
+  if (cockpitStripe) {
+    ctx.fillStyle = 'rgba(20, 26, 32, 0.85)';
+    ctx.fillRect(0, Math.round(size * 0.14), size, 28);
+  }
+
+  // Crisp riveted panel seams (both color map and bump map)
+  const cols = 8;
+  const rows = 8;
+  const cw = size / cols;
+  const ch = size / rows;
+  ctx.strokeStyle = seamColor;
+  ctx.lineWidth = 1.4;
+  bctx.strokeStyle = '#404040';
+  bctx.lineWidth = 2;
+
+  for (let i = 0; i <= cols; i++) {
+    const x = Math.round(i * cw);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, size); ctx.stroke();
+    bctx.beginPath(); bctx.moveTo(x, 0); bctx.lineTo(x, size); bctx.stroke();
+  }
+  for (let j = 0; j <= rows; j++) {
+    const y = Math.round(j * ch);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+    bctx.beginPath(); bctx.moveTo(0, y); bctx.lineTo(size, y); bctx.stroke();
+  }
+
+  // Fine rivets along horizontal seams
+  ctx.fillStyle = rivetColor;
+  bctx.fillStyle = '#5e5e5e';
+  for (let j = 1; j < rows; j++) {
+    const y = j * ch;
+    for (let x = 8; x < size; x += 16) {
+      ctx.fillRect(x, y - 4, 1.5, 1.5);
+      ctx.fillRect(x, y + 3, 1.5, 1.5);
+      bctx.fillRect(x, y - 4, 1.5, 1.5);
+      bctx.fillRect(x, y + 3, 1.5, 1.5);
+    }
+  }
+
+  // Airliner passenger window row + emissive night map
+  if (windows) {
+    const em = makeCanvas(size, size);
+    emitCanvas = em.canvas;
+    ectx = em.ctx;
+    ectx.fillStyle = '#000000';
+    ectx.fillRect(0, 0, size, size);
+
+    const wy = Math.round(size * 0.38);
+    // Doors at ends
+    ctx.strokeStyle = 'rgba(25, 35, 48, 0.5)';
+    ctx.lineWidth = 2;
+    for (const dx of [34, 456]) {
+      ctx.strokeRect(dx, wy - 10, 22, 46);
+      ctx.fillStyle = 'rgba(25, 42, 62, 0.78)';
+      ctx.fillRect(dx + 7, wy - 2, 8, 12);
+    }
+    for (let x = 76; x < 436; x += 18) {
+      ctx.fillStyle = '#1b2c3e';
+      ctx.beginPath();
+      ctx.roundRect(x, wy, 10, 14, 4);
+      ctx.fill();
+      if (x % 36 !== 0) {
+        ectx.fillStyle = '#ffe5ad';
+        ectx.beginPath();
+        ectx.roundRect(x + 1, wy + 1, 8, 12, 3);
+        ectx.fill();
+      }
+    }
+  }
+
+  // Registration stencil text
+  if (reg) {
+    ctx.fillStyle = secondary ? 'rgba(220, 228, 236, 0.55)' : 'rgba(22, 34, 48, 0.75)';
+    ctx.font = 'bold 26px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(reg, size * 0.5, size * 0.72);
+  }
+
+  const out = {
+    map: finishTexture(canvas, { srgb: true, repeat: true }),
+    bumpMap: finishTexture(bumpCanvas, { srgb: false, repeat: true }),
+    emissiveMap: emitCanvas ? finishTexture(emitCanvas, { srgb: true, repeat: true }) : null
+  };
+  textureCache.set(key, out);
+  return out;
+}
+
+export function createPropBlurTexture() {
+  const key = 'propBlur';
+  if (textureCache.has(key)) return textureCache.get(key);
+  if (!canUseCanvas()) return null;
+
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Faint radial motion disk
+  const baseGrad = ctx.createRadialGradient(cx, cy, 12, cx, cy, cx - 2);
+  baseGrad.addColorStop(0, 'rgba(30, 36, 42, 0.45)');
+  baseGrad.addColorStop(0.7, 'rgba(215, 228, 238, 0.16)');
+  baseGrad.addColorStop(0.92, 'rgba(244, 196, 48, 0.45)');
+  baseGrad.addColorStop(1, 'rgba(244, 196, 48, 0)');
+  ctx.fillStyle = baseGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, cx - 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Motion-blurred blade arcs
+  for (let i = 0; i < 4; i++) {
+    const start = i * (Math.PI / 2);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(start);
+    const arcGrad = ctx.createLinearGradient(0, -30, 0, 30);
+    arcGrad.addColorStop(0, 'rgba(28, 34, 42, 0)');
+    arcGrad.addColorStop(0.5, 'rgba(28, 34, 42, 0.46)');
+    arcGrad.addColorStop(1, 'rgba(28, 34, 42, 0)');
+    ctx.fillStyle = arcGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, cx - 10, -0.26, 0.26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = finishTexture(canvas, { srgb: true, repeat: false });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function createTurbineFanTexture() {
+  const key = 'turbineFan';
+  if (textureCache.has(key)) return textureCache.get(key);
+  if (!canUseCanvas()) return null;
+
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.fillStyle = '#121820';
+  ctx.fillRect(0, 0, size, size);
+
+  const blades = 24;
+  for (let i = 0; i < blades; i++) {
+    const a0 = (i / blades) * Math.PI * 2;
+    const a1 = a0 + (Math.PI * 2) / blades * 0.52;
+    ctx.fillStyle = i % 2 === 0 ? '#4e5d6b' : '#2d3742';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, cx - 8, a0, a1);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Spinner cone & white spiral swirl
+  ctx.fillStyle = '#181e24';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#f2f6fa';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  for (let t = 0; t <= 1; t += 0.05) {
+    const r = 4 + t * 26;
+    const a = t * Math.PI * 2.2;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (t === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  const tex = finishTexture(canvas, { srgb: true, repeat: false });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function createCarbonTexture() {
+  const key = 'carbon';
+  if (textureCache.has(key)) return textureCache.get(key);
+  if (!canUseCanvas()) return null;
+
+  const size = 128;
+  const { canvas, ctx } = makeCanvas(size, size);
+  ctx.fillStyle = '#161b20';
+  ctx.fillRect(0, 0, size, size);
+
+  const step = 16;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      const alt = ((x + y) / step) % 2 === 0;
+      const g = ctx.createLinearGradient(x, y, x + step, y + step);
+      g.addColorStop(0, alt ? '#2e3640' : '#1b2128');
+      g.addColorStop(0.5, alt ? '#3f4a56' : '#262d36');
+      g.addColorStop(1, alt ? '#1f252c' : '#14181d');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, step, step);
+    }
+  }
+
+  const tex = finishTexture(canvas, { srgb: true, repeat: true });
+  tex.repeat.set(3, 3);
+  textureCache.set(key, tex);
+  return tex;
+}

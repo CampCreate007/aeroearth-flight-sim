@@ -1,0 +1,24 @@
+{
+  "name": "aeroearth-flight-sim",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Zero-cost cross-platform 3D real-world flight simulator for iPhone Safari and desktop browsers.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "build:single": "vite build --config vite.single.config.js",
+    "preview": "vite preview --host 0.0.0.0 --port 5173",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
+    "pbf": "^5.2.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^3.2.4"
+  }
+}
