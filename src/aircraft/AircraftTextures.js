@@ -310,3 +310,345 @@ export function createCarbonTexture() {
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Generates procedural 512x512 aircraft wing texture set ({ map, bumpMap }).
+ * UV mapping: u = 0..1 spanwise (root -> tip), v = 0..1 chordwise (LE -> TE).
+ * Returns null textures gracefully under Node/Vitest where document is absent.
+ */
+export function createWingTexture(opts = {}) {
+  const key = `wing:${JSON.stringify(opts)}`;
+  if (textureCache.has(key)) return textureCache.get(key);
+  if (!canUseCanvas()) return { map: null, bumpMap: null };
+
+  const {
+    base = '#e4e9ee',
+    secondary = null,
+    leColor = null,
+    ramColor = null,
+    corogard = false,
+    wingWalk = false,
+    stripeColor = null,
+    insignia = null,
+    reg = '',
+    seamColor = 'rgba(20, 28, 38, 0.24)',
+    rivetColor = 'rgba(20, 28, 38, 0.16)',
+    weathering = 0.06
+  } = opts;
+
+  const size = 512;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const { canvas: bumpCanvas, ctx: bctx } = makeCanvas(size, size);
+
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  // Note: CanvasTexture defaults to flipY = true, so UV v=0 is bottom (y=size) and v=1 is top (y=0).
+  // Helper converts normalized chord fraction v (0 = LE, 1 = TE) to canvas Y.
+  const cy = (v) => Math.round((1 - v) * size);
+  const fillBand = (u0, v0, u1, v1, color, target = ctx) => {
+    const x = Math.round(u0 * size);
+    const w = Math.round((u1 - u0) * size);
+    const yTop = cy(v1);
+    const h = Math.max(1, cy(v0) - yTop);
+    target.fillStyle = color;
+    target.fillRect(x, yTop, w, h);
+  };
+
+  // Polygonal stealth camo patches
+  if (secondary) {
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(0, cy(0.08));
+    ctx.lineTo(size * 0.42, cy(0.18));
+    ctx.lineTo(size * 0.34, cy(0.76));
+    ctx.lineTo(0, cy(0.84));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(size * 0.54, cy(0.16));
+    ctx.lineTo(size * 0.88, cy(0.32));
+    ctx.lineTo(size * 0.82, cy(0.78));
+    ctx.lineTo(size * 0.48, cy(0.64));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Subtle spanwise weathering & airflow streaks along chord
+  if (weathering > 0) {
+    for (let i = 0; i < 64; i++) {
+      const x = (i * 47) % size;
+      const w = 3 + (i * 13) % 10;
+      ctx.fillStyle = i % 2 === 0
+        ? `rgba(255,255,255,${weathering * 0.35})`
+        : `rgba(18,24,32,${weathering * 0.5})`;
+      ctx.fillRect(x, 0, w, size);
+    }
+  }
+
+  // Airliner dark-grey corogard structural center wing box + red NO STEP outline
+  if (corogard) {
+    fillBand(0.03, 0.24, 0.82, 0.68, '#7e8894');
+    ctx.strokeStyle = 'rgba(204, 48, 42, 0.85)';
+    ctx.lineWidth = 3;
+    const bx = Math.round(0.05 * size);
+    const bw = Math.round(0.75 * size);
+    const byTop = cy(0.66);
+    const bh = cy(0.26) - byTop;
+    ctx.strokeRect(bx, byTop, bw, bh);
+
+    // Subtle NO STEP hash marks along aft edge of box
+    ctx.fillStyle = 'rgba(204, 48, 42, 0.72)';
+    ctx.font = 'bold 12px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const u of [0.22, 0.44, 0.66]) {
+      ctx.fillText('NO STEP', size * u, cy(0.69));
+    }
+  }
+
+  // Non-slip black wing-walk strip near fuselage root
+  if (wingWalk) {
+    fillBand(0.01, 0.28, 0.19, 0.84, 'rgba(24, 28, 34, 0.86)');
+    ctx.strokeStyle = 'rgba(244, 196, 48, 0.8)';
+    ctx.lineWidth = 2;
+    const wx = Math.round(0.01 * size);
+    const ww = Math.round(0.18 * size);
+    const wyTop = cy(0.84);
+    const wh = cy(0.28) - wyTop;
+    ctx.strokeRect(wx, wyTop, ww, wh);
+  }
+
+  // Optional accent stripe near wingtip / chordwise
+  if (stripeColor) {
+    fillBand(0.78, 0.0, 0.86, 1.0, stripeColor);
+    fillBand(0.0, 0.11, 0.96, 0.15, stripeColor);
+  }
+
+  // Metallic leading-edge slat or dark de-ice boot
+  if (leColor) {
+    fillBand(0.0, 0.0, 1.0, 0.11, leColor);
+  }
+
+  // Stealth RAM edge tape around LE, TE, and wingtip
+  if (ramColor) {
+    fillBand(0.0, 0.0, 1.0, 0.075, ramColor);
+    fillBand(0.0, 0.92, 1.0, 1.0, ramColor);
+    fillBand(0.93, 0.0, 1.0, 1.0, ramColor);
+    // Sawtooth access diamond along mid-wing
+    ctx.strokeStyle = ramColor;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.25, cy(0.32));
+    ctx.lineTo(size * 0.34, cy(0.42));
+    ctx.lineTo(size * 0.25, cy(0.52));
+    ctx.lineTo(size * 0.16, cy(0.42));
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // Crisp spanwise spar/slat/hinge seams (v = 0.20, 0.74) & 8 chordwise panel ribs
+  ctx.strokeStyle = seamColor;
+  ctx.lineWidth = 1.6;
+  bctx.strokeStyle = '#404040';
+  bctx.lineWidth = 2;
+
+  for (const v of [0.11, 0.20, 0.45, 0.74]) {
+    const y = cy(v);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+    bctx.beginPath(); bctx.moveTo(0, y); bctx.lineTo(size, y); bctx.stroke();
+  }
+  const ribs = 8;
+  for (let i = 0; i <= ribs; i++) {
+    const x = Math.round((i / ribs) * size);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, size); ctx.stroke();
+    bctx.beginPath(); bctx.moveTo(x, 0); bctx.lineTo(x, size); bctx.stroke();
+  }
+
+  // Fine rivets along spars and ribs
+  ctx.fillStyle = rivetColor;
+  bctx.fillStyle = '#5e5e5e';
+  for (const v of [0.20, 0.45, 0.74]) {
+    const y = cy(v);
+    for (let x = 8; x < size; x += 14) {
+      ctx.fillRect(x, y - 4, 1.5, 1.5);
+      ctx.fillRect(x, y + 3, 1.5, 1.5);
+      bctx.fillRect(x, y - 4, 1.5, 1.5);
+      bctx.fillRect(x, y + 3, 1.5, 1.5);
+    }
+  }
+
+  // Fuel cap inspection circles
+  for (const u of [0.28, 0.56]) {
+    const fx = size * u;
+    const fy = cy(0.36);
+    ctx.strokeStyle = seamColor;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(fx, fy, 7, 0, Math.PI * 2); ctx.stroke();
+    bctx.strokeStyle = '#484848';
+    bctx.beginPath(); bctx.arc(fx, fy, 7, 0, Math.PI * 2); bctx.stroke();
+  }
+
+  // Low-vis USAF star-and-bar insignia for stealth fighter
+  if (insignia === 'usaf') {
+    const ix = size * 0.65;
+    const iy = cy(0.48);
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.fillStyle = 'rgba(42, 50, 60, 0.55)';
+    ctx.fillRect(-38, -7, 76, 14);
+    ctx.fillStyle = 'rgba(182, 192, 204, 0.55)';
+    ctx.fillRect(-36, -3, 72, 6);
+    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fillStyle = 'rgba(42, 50, 60, 0.68)'; ctx.fill();
+    // 5-point star
+    ctx.fillStyle = 'rgba(196, 206, 218, 0.72)';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 13 : 5;
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (reg) {
+    ctx.fillStyle = secondary ? 'rgba(218, 226, 236, 0.45)' : 'rgba(22, 34, 48, 0.72)';
+    ctx.font = 'bold 28px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(reg, size * 0.42, cy(0.52));
+  }
+
+  const out = {
+    map: finishTexture(canvas, { srgb: true, repeat: false }),
+    bumpMap: finishTexture(bumpCanvas, { srgb: false, repeat: false })
+  };
+  textureCache.set(key, out);
+  return out;
+}
+
+/**
+ * Generates procedural 512x512 vertical tailfin texture set ({ map, bumpMap }).
+ * UV mapping: u = 0..1 root -> tip (height), v = 0..1 leading edge -> trailing edge.
+ */
+export function createTailTexture(opts = {}) {
+  const key = `tail:${JSON.stringify(opts)}`;
+  if (textureCache.has(key)) return textureCache.get(key);
+  if (!canUseCanvas()) return { map: null, bumpMap: null };
+
+  const {
+    base = '#1b5a96',
+    accent = '#d9a441',
+    accent2 = '#f2f5f8',
+    leColor = null,
+    ramColor = null,
+    style = 'airliner',
+    code = '',
+    seamColor = 'rgba(18, 24, 34, 0.28)'
+  } = opts;
+
+  const size = 512;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const { canvas: bumpCanvas, ctx: bctx } = makeCanvas(size, size);
+
+  const cy = (v) => Math.round((1 - v) * size);
+  const fillBand = (u0, v0, u1, v1, color) => {
+    const x = Math.round(u0 * size);
+    const w = Math.round((u1 - u0) * size);
+    const yTop = cy(v1);
+    const h = Math.max(1, cy(v0) - yTop);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, yTop, w, h);
+  };
+
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+
+  if (style === 'airliner') {
+    // Sweeping gold & white dynamic airline graphic
+    ctx.fillStyle = accent2;
+    ctx.beginPath();
+    ctx.moveTo(0, cy(0.32));
+    ctx.lineTo(size, cy(0.18));
+    ctx.lineTo(size, cy(0.32));
+    ctx.lineTo(0, cy(0.56));
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(0, cy(0.52));
+    ctx.lineTo(size, cy(0.32));
+    ctx.lineTo(size, cy(0.42));
+    ctx.lineTo(0, cy(0.68));
+    ctx.closePath();
+    ctx.fill();
+  } else if (style === 'stealth') {
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(0, cy(0.12));
+    ctx.lineTo(size * 0.72, cy(0.28));
+    ctx.lineTo(size * 0.65, cy(0.82));
+    ctx.lineTo(0, cy(0.76));
+    ctx.closePath();
+    ctx.fill();
+  } else if (style === 'ga' || style === 'ag') {
+    fillBand(0.0, 0.0, 0.24, 1.0, accent);
+    fillBand(0.78, 0.0, 0.94, 1.0, accent);
+    if (accent2) fillBand(0.72, 0.0, 0.78, 1.0, accent2);
+  }
+
+  if (leColor) fillBand(0.0, 0.0, 1.0, 0.12, leColor);
+  if (ramColor) {
+    fillBand(0.0, 0.0, 1.0, 0.08, ramColor);
+    fillBand(0.0, 0.92, 1.0, 1.0, ramColor);
+    fillBand(0.92, 0.0, 1.0, 1.0, ramColor);
+  }
+
+  // Rudder hinge seam at v = 0.74 & panel ribs
+  ctx.strokeStyle = seamColor;
+  ctx.lineWidth = 2;
+  bctx.strokeStyle = '#3c3c3c';
+  bctx.lineWidth = 2.5;
+  for (const v of [0.14, 0.42, 0.74]) {
+    const y = cy(v);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+    bctx.beginPath(); bctx.moveTo(0, y); bctx.lineTo(size, y); bctx.stroke();
+  }
+  for (let i = 1; i < 6; i++) {
+    const x = Math.round((i / 6) * size);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, size); ctx.stroke();
+    bctx.beginPath(); bctx.moveTo(x, 0); bctx.lineTo(x, size); bctx.stroke();
+  }
+
+  if (code) {
+    ctx.save();
+    ctx.translate(size * 0.46, cy(0.50));
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = style === 'stealth' ? 'rgba(220, 228, 238, 0.58)' : 'rgba(245, 248, 252, 0.88)';
+    ctx.font = 'bold 40px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(code, 0, 0);
+    ctx.restore();
+  }
+
+  const out = {
+    map: finishTexture(canvas, { srgb: true, repeat: false }),
+    bumpMap: finishTexture(bumpCanvas, { srgb: false, repeat: false })
+  };
+  textureCache.set(key, out);
+  return out;
+}
+

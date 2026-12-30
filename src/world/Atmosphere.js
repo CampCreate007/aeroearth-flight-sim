@@ -125,6 +125,8 @@ export class Atmosphere {
     this.presetKey = 'golden';
     this.cloudDensity = 'scattered';
     this.cloudWrapRadius = 32000;
+    this.pmremGenerator = null;
+    this.envRenderTarget = null;
 
     this.scene.fog = new THREE.FogExp2(0xcda48d, 0.000018);
 
@@ -338,6 +340,73 @@ export class Atmosphere {
     const cloudTint = new THREE.Color(preset.horizon).lerp(new THREE.Color(0xffffff), 0.58);
     if (this.presetKey === 'night') cloudTint.setHex(0x283548);
     this.clouds.material.color.copy(cloudTint);
+
+    if (this.pmremGenerator) {
+      this._updateEnvironment(preset);
+    }
+  }
+
+  initEnvironment(renderer) {
+    if (!renderer || typeof document === 'undefined') return;
+    if (this.pmremGenerator) return;
+    this.pmremGenerator = new THREE.PMREMGenerator(renderer);
+    this.pmremGenerator.compileEquirectangularShader?.();
+    this._updateEnvironment(TIME_PRESETS[this.presetKey] || TIME_PRESETS.golden);
+  }
+
+  _updateEnvironment(preset) {
+    if (!this.pmremGenerator || typeof document === 'undefined') return;
+    const w = 256;
+    const h = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+
+    const zenith = new THREE.Color(preset.zenith);
+    const horizon = new THREE.Color(preset.horizon);
+    const ground = new THREE.Color(preset.groundTint).lerp(new THREE.Color(preset.hemiGround), 0.45);
+    const sunCol = new THREE.Color(preset.sunColor);
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0.0, `#${zenith.getHexString()}`);
+    grad.addColorStop(0.46, `#${horizon.getHexString()}`);
+    grad.addColorStop(0.54, `#${horizon.clone().lerp(ground, 0.55).getHexString()}`);
+    grad.addColorStop(1.0, `#${ground.getHexString()}`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Add soft bright sun lobe along preset sunDir for realistic specular metallic sheen
+    const dir = preset.sunDir.clone().normalize();
+    const u = 0.5 + Math.atan2(dir.z, dir.x) / (Math.PI * 2);
+    const v = Math.acos(Math.max(-1, Math.min(1, dir.y))) / Math.PI;
+    const sx = u * w;
+    const sy = v * h;
+    const sunR = this.presetKey === 'night' ? 18 : 34;
+    const sunGrad = ctx.createRadialGradient(sx, sy, 2, sx, sy, sunR);
+    sunGrad.addColorStop(0.0, `rgba(255, 255, 255, ${this.presetKey === 'night' ? 0.5 : 0.95})`);
+    sunGrad.addColorStop(
+      0.35,
+      `rgba(${Math.round(sunCol.r * 255)}, ${Math.round(sunCol.g * 255)}, ${Math.round(sunCol.b * 255)}, 0.55)`
+    );
+    sunGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sunR, 0, Math.PI * 2);
+    ctx.fill();
+
+    const eqTex = new THREE.CanvasTexture(canvas);
+    eqTex.mapping = THREE.EquirectangularReflectionMapping;
+    eqTex.colorSpace = THREE.SRGBColorSpace;
+    eqTex.needsUpdate = true;
+
+    const nextTarget = this.pmremGenerator.fromEquirectangular(eqTex);
+    eqTex.dispose();
+
+    if (this.envRenderTarget) this.envRenderTarget.dispose();
+    this.envRenderTarget = nextTarget;
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = this.presetKey === 'night' ? 0.38 : 0.85;
   }
 
   setCloudDensity(density) {
@@ -415,5 +484,13 @@ export class Atmosphere {
     this.clouds.geometry.dispose();
     this.clouds.material.dispose();
     this.cloudTex.dispose();
+    if (this.envRenderTarget) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = null;
+    }
+    if (this.pmremGenerator) {
+      this.pmremGenerator.dispose();
+      this.pmremGenerator = null;
+    }
   }
 }

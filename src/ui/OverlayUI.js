@@ -59,17 +59,18 @@ export class OverlayUI {
     this.muteBtn = this.topBar.querySelector('[data-cmd="mute"]');
     this.keysBtn = this.topBar.querySelector('[data-cmd="keys"]');
 
-    this.topBar.querySelector('[data-cmd="hangar"]').addEventListener('click', () => this.showHangar());
-    this.topBar.querySelector('[data-cmd="flyto"]').addEventListener('click', () => this.showFlyTo());
-    this.topBar.querySelector('[data-cmd="cam"]').addEventListener('click', () => this.callbacks.onCycleCamera?.());
-    this.topBar.querySelector('[data-cmd="layer"]').addEventListener('click', () => this.callbacks.onCycleLayer?.());
-    this.topBar.querySelector('[data-cmd="env"]').addEventListener('click', () => this.toggleEnvDrawer());
-    this.topBar.querySelector('[data-cmd="keys"]').addEventListener('click', () => this.toggleControlsCard());
-    this.topBar.querySelector('[data-cmd="mute"]').addEventListener('click', () => {
+    this.topBar.querySelector('[data-cmd="hangar"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.showHangar(); });
+    this.topBar.querySelector('[data-cmd="flyto"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.showFlyTo(); });
+    this.topBar.querySelector('[data-cmd="cam"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.callbacks.onCycleCamera?.(); });
+    this.topBar.querySelector('[data-cmd="layer"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.callbacks.onCycleLayer?.(); });
+    this.topBar.querySelector('[data-cmd="env"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.toggleEnvDrawer(); });
+    this.topBar.querySelector('[data-cmd="keys"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.toggleControlsCard(); });
+    this.topBar.querySelector('[data-cmd="mute"]').addEventListener('click', (e) => {
+      e.currentTarget?.blur();
       const muted = this.callbacks.onToggleMute?.();
       this.muteBtn.textContent = muted ? 'Off' : 'Snd';
     });
-    this.topBar.querySelector('[data-cmd="help"]').addEventListener('click', () => this.showControls());
+    this.topBar.querySelector('[data-cmd="help"]').addEventListener('click', (e) => { e.currentTarget?.blur(); this.showControls(); });
   }
 
   _buildControlsCard() {

@@ -1,4 +1,4 @@
-# AeroEarth Flight Simulator — Project Memory (v2.1)
+# AeroEarth Flight Simulator — Project Memory (v2.2)
 
 This file is the canonical persistent memory for continuing development remotely from any computer or phone session.
 
@@ -24,11 +24,22 @@ This file is the canonical persistent memory for continuing development remotely
 - **OSM 3D Buildings, Runways & Trees**: OpenFreeMap Planet Vector Tiles (`https://tiles.openfreemap.org/planet`, MVT Z14 decoded via `@mapbox/vector-tile@^3.0.0` + `pbf@^5.2.1`)
 - **Place Search**: `https://nominatim.openstreetmap.org/search?q={query}&format=json&limit=5`
 
+## v2.2 Highlights (Realistic Wing & Silhouette Overhaul)
+- **`src/aircraft/AircraftModels.js`**:
+  - Fixed critical `8.33×` wing/tail thickness bug by replacing `createAirfoilWingGeometry` with exact multi-station `createLoftedWingGeometry` (cosine-spaced NACA 4-digit unit half-thickness × `thick * chord`, outward-wound tip/root caps, arc-length UVs) and `createLoftedVerticalFinGeometry`.
+  - Added hinge-aligned tapered wedge `addFlushControlSurface` and `addFlushRudder` sitting flush along true swept trailing edges with zero gaps/clipping; fixed aileron, flap, and rudder deflection signs in `updateAircraftModelVisuals`.
+  - **Viper-X22 (F-22)**: 4-station diamond-trapezoidal stealth wing (`5.5% → 3.6%`), twin `28°` canted fins, twin 2D rectangular thrust-vectoring nozzles with titanium paddles, Mod Eagle metallic grey livery, RAM tape & USAF insignia.
+  - **SkyLiner 737-X**: 6-station swept supercritical wing with Yehudi kink & integral curved Blended Winglet + ventral scimitar strake, belly wing-to-body fairing, flush cockpit visor, forward-slung sculpted oval CFM turbofans on airfoil pylons, corogard/NO STEP wing texture, and airline tail graphic.
+  - **TerraDust AT-802**: Continuous low ag wing (`13.5% → 10.5%`), upturned tips, tapered greenhouse canopy + turtledeck spine, wing-walk strips, and boom drop brackets touching the exact wing underside.
+  - **SkyRanger 182**: Continuous seamless high wing over the cabin roof (zero center gap), exact endpoint-to-endpoint diagonal struts + jury struts, flush contoured windshield & side windows, dorsal-filleted swept tailfin.
+- **`src/aircraft/AircraftTextures.js`**: Added cached procedural `createWingTexture` (ribs, spars, rivets, leading-edge slats/de-ice, corogard + NO STEP, wing-walk, RAM tape, low-vis USAF star-and-bar) and `createTailTexture`.
+- **`src/world/Atmosphere.js` & `src/main.js`**: Added live procedural sky `PMREMGenerator` equirectangular environment reflections updated on time-of-day presets so metallic aircraft skins reflect the sky instead of shading black.
+- **`src/styles/main.css` & `src/ui/OverlayUI.js`**: Lowered mobile portrait `.controls-card` below the HUD compass tape and blurred top-bar chip buttons on click so keyboard shortcuts stay responsive immediately.
+- **Verified**: `16/16` Vitest unit tests (including NACA airfoil thickness & bounding-box proportion regression test), `dist/` (`781.91 kB` JS), `dist-single/index.html` (`796.66 kB`), browser visual QA across all 4 fixed-wing aircraft (Chase + Orbit 3/4), 3D Cockpit live gauges, and iPhone portrait `390×844` with `0` console/page errors.
+
 ## v2.1 Highlights
 - **`src/aircraft/AircraftTextures.js`**: Cached procedural 512×512 panel-seam/rivet bumpMaps, liveries (`AF-22`, `N802AG`, `N182SR`), lit airliner passenger windows, motion-blur prop disc, turbofan spiral fan disc, and woven carbon fiber.
-- **`src/aircraft/AircraftModels.js`**: Sculpted lofted fuselages (nose-to-tail UV mapping), true cambered NACA airfoil wings, wing-root center fairing on SkyRanger 182, caret intakes + pilot + dorsal airbrake on Viper-X22, PT6 exhaust stacks + 10 brass spray nozzles on TerraDust AT-802, split-scimitar winglets + spinning turbofans + spoilers on SkyLiner 737-X, copper-stator motors + 3-axis gimbal + VTX antenna on AeroQuad X4, animated control surfaces, retractable gear, and blinking aviation strobes/beacons.
 - **`src/aircraft/CockpitInterior.js`**: Clear Z-separation between bulkhead/glareshield and tilted live instrument screen (`KTS`, Attitude Indicator, `ALT FT`, `AP`/`GEAR`/`RWY` annunciators), plus high-contrast animated stick/yoke & throttle lever.
-- **Verified**: `15/15` Vitest unit tests, `dist/`, `dist-single/index.html` (`741 KB`), browser visual QA across all 5 aircraft + zero console errors.
 
 ## Deploy Updates to GitHub Pages
 ```bash

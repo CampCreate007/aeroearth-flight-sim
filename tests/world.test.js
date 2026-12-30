@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { pickBuildingColor, pickBuildingHeight } from '../src/world/OsmWorldManager.js';
 import { ReplayManager } from '../src/world/ReplayManager.js';
 import { createFlightState } from '../src/physics/FlightPhysics.js';
 import { AIRCRAFT_LIST, getAircraftConfig } from '../src/aircraft/aircraftConfigs.js';
-import { createAircraftModel, updateAircraftModelVisuals } from '../src/aircraft/AircraftModels.js';
+import {
+  createAircraftModel,
+  createLoftedWingGeometry,
+  createLoftedVerticalFinGeometry,
+  updateAircraftModelVisuals
+} from '../src/aircraft/AircraftModels.js';
 
 describe('OSM Helpers, Replay Manager & 3D Aircraft Models', () => {
   it('picks sensible building heights and colors from OSM tags', () => {
@@ -72,6 +78,44 @@ describe('OSM Helpers, Replay Manager & 3D Aircraft Models', () => {
           yaw: 0.4
         })
       ).not.toThrow();
+    }
+  });
+
+  it('keeps airfoil wing thickness and fixed-wing model proportions true to real aircraft', () => {
+    // True 10% NACA airfoil with chord 6.0 must have total vertical thickness ~0.60m (never ~5m!)
+    const testWing = createLoftedWingGeometry([
+      { x: 0, y: 0, zLE: 0, chord: 6.0, thick: 0.10, camber: 0.0 },
+      { x: 5, y: 0, zLE: 0, chord: 6.0, thick: 0.10, camber: 0.0 }
+    ]);
+    testWing.computeBoundingBox();
+    const wBox = testWing.boundingBox;
+    expect(wBox.max.y - wBox.min.y).toBeGreaterThan(0.55);
+    expect(wBox.max.y - wBox.min.y).toBeLessThan(0.65);
+
+    const testFin = createLoftedVerticalFinGeometry([
+      { y: 0, zLE: 0, chord: 4.0, thick: 0.09 },
+      { y: 3, zLE: 1, chord: 2.0, thick: 0.06 }
+    ]);
+    testFin.computeBoundingBox();
+    const fBox = testFin.boundingBox;
+    expect(fBox.max.x - fBox.min.x).toBeGreaterThan(0.32);
+    expect(fBox.max.x - fBox.min.x).toBeLessThan(0.42);
+
+    // Every fixed-wing model must have realistic wingspan-to-length and height-to-wingspan ratios
+    const expectedSpans = {
+      fighter: [12, 16],
+      airliner: [31, 37],
+      cropduster: [16, 20],
+      bushplane: [10.5, 13.5]
+    };
+    for (const [id, [minSpan, maxSpan]] of Object.entries(expectedSpans)) {
+      const model = createAircraftModel(id);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      expect(size.x).toBeGreaterThan(minSpan);
+      expect(size.x).toBeLessThan(maxSpan);
+      expect(size.y / size.x).toBeLessThan(0.55);
     }
   });
 });

@@ -942,7 +942,7 @@ kbd {
   }
 
   .controls-card {
-    top: max(50px, calc(env(safe-area-inset-top) + 44px));
+    top: max(112px, calc(env(safe-area-inset-top) + 104px));
     bottom: auto;
     left: max(10px, env(safe-area-inset-left));
     width: min(215px, calc(100% - 118px));

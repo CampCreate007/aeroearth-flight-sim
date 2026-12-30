@@ -96,6 +96,7 @@ class AeroEarthApp {
   _initWorld() {
     this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy?.() || 1;
     this.atmosphere = new Atmosphere(this.scene, this.isMobile);
+    this.atmosphere.initEnvironment(this.renderer);
     this.terrain = new TerrainManager(this.scene, this.origin, {
       isMobile: this.isMobile,
       maxAnisotropy: this.maxAnisotropy
