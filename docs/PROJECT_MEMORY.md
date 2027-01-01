@@ -1,4 +1,4 @@
-# AeroEarth Flight Simulator — Project Memory (v3.5)
+# AeroEarth Flight Simulator — Project Memory (v4.0)
 
 This file is the canonical persistent memory for continuing development remotely from any computer or phone session.
 
@@ -23,6 +23,31 @@ This file is the canonical persistent memory for continuing development remotely
 - **Topo Map (X before Y)**: `https://tile.opentopomap.org/{z}/{x}/{y}.png`
 - **OSM 3D Buildings, Runways & Trees**: OpenFreeMap Planet Vector Tiles (`https://tiles.openfreemap.org/planet`, MVT Z14 decoded via `@mapbox/vector-tile@^3.0.0` + `pbf@^5.2.1`)
 - **Place Search**: `https://nominatim.openstreetmap.org/search?q={query}&format=json&limit=5`
+
+## v4.0 Highlights (AI-Enhanced Biomes, Landscapes, Ocean, Clouds & Pro Audio)
+- **Expanded AI Studio Asset Pipeline (`public/ai-assets/`, `371.7 KB` / `380,656` bytes across 26 files — zero secrets in repo)**:
+  - **Live Google AI Studio JSON (`gemini-3.5-flash-lite`)**: `src/data/aiBiomes.json` (`4.8 KB`) defines biome rendering profiles (`biomeType`, `snowLineM`, `cliffTint`, `groundTint`, `rockColor`, `foliageTint`, `hazeColor`, `hazeScale`, `detailStrength`, `ambientSoundscape`) for all 11 preset locations plus `default`.
+  - **13 Live Google AI Studio TTS MP3s (`141.6 KB` total, `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`)**:
+    - 7 VHF ATC Callouts (`Charon` voice): `atc-{takeoff,approach,touchdown,fpv,airborne,gear,supersonic}.mp3` (`96.4 KB`).
+    - 6 Cockpit GPWS Voice Alerts (`Fenrir` voice, avionics EQ): `gpws-{500,100,flare,pullup,stall,gear}.mp3` (`34.4 KB`).
+  - **8 Compressed Seamless PBR WebP Textures (`191.5 KB` total, built-in `generate_image` + Pillow because Free Tier returned HTTP 429 `limit: 0` on Nano Banana & Lyria API endpoints; Paid Tier auto-enables in `scripts/generate-ai-assets.py`)**:
+    - `facade-glass.webp` (`25.4 KB`), `runway-asphalt.webp` (`17.9 KB`), `cliff-rock.webp` (`47.8 KB`), `cloud-puff.webp` (`6.9 KB`).
+    - New v4.0: `ground-biome.webp` (`56.7 KB`, `512×512`), `alpine-snow.webp` (`10.3 KB`, `512×512`), `water-normal.webp` (`11.4 KB`, `256×256` periodic Sobel tangent-space normal map), `foliage-canopy.webp` (`17.0 KB`, `256×256`).
+  - **5 Hangar Showcase Cards (`47.6 KB` total)**: `cards/{drone,cropduster,bushplane,fighter,airliner}.webp`.
+- **Upgraded Landscape & World Rendering**:
+  - **`src/terrain/TerrainManager.js` (`aeroearth-terrain-v40`)**: True tri-planar dual-octave cliff projection (crisp on every compass face), dual-scale ground biome micro-detail over satellite tiles, dynamic alpine snow/glacier sastrugi splatting with sun-angle sparkle, topographic sun-slope relief, valley aerial perspective haze, `setBiome()`, `setSunDir()`, and proper `.dispose()`.
+  - **`src/world/Atmosphere.js`**: Dual-octave opposing scrolling wave-normal ocean shader (`water-normal.webp`) with Fresnel reflection and dual-lobe specular sun glint, layered horizontal double-puff 3D cumulus cloud deck (`y = +110`, opacity `0.68`, single draw call — avoids diagonal mountain clipping), and `applyBiomeHaze()`.
+  - **`src/world/OsmWorldManager.js`**: Added UVs to conifers, deciduous trees, and rocks; bound `foliage-canopy.webp` & `cliff-rock.webp` (with brightened canopy vertex colors for lush greens), added `setBiome()`, and tightened the floating bridge-sliver filter over bay water (cleared Golden Gate fragments in SF Bay!).
+  - **`src/aircraft/EffectsManager.js`**: Added `emitTouchdownSmoke()` rubber-smoke puff burst on main-gear touchdown.
+- **Pro WebAudio Engine (`src/audio/SoundEngine.js`) & `src/main.js` Wiring**:
+  - `canopyFilter` lowpass (`2400 Hz` muffled exterior roar in Cockpit view while keeping GPWS/ATC/music crisp).
+  - 3-stage engine oscillators (base + harmonic + N1 turbine whine / brushless drone load scream), deep low-end jet exhaust rumble, `airspeed²` slipstream wind, and propeller blade-pass AM LFO on `cropduster`/`bushplane`.
+  - Synthesized `playTouchdownScreech(fpm)` (tire chirp + strut thump) and `playFlapsServo()`, enriched detuned D-maj9 ambient synth pads, radio-altimeter approach callout gates (`500` → `100` → `50 Retard`), and active GPWS `pullup`/`stall`/`gear` alerts with cooldowns and music ducking.
+  - Wired `atc-airborne`, `atc-gear`, `atc-supersonic`, `playTouchdownScreech`, `emitTouchdownSmoke`, `playFlapsServo`, and biome/sunDir updates in `src/main.js`.
+- **Verified (v4.0)**:
+  - `30/30` Vitest unit tests passed (including `aiBiomes.json` schema for all 11 presets + `default`, and v4.0 `SoundEngine` GPWS/SFX/canopy filter tests).
+  - Production builds: `dist/assets/index-GpTREeQS.js` (`857.15 kB`, gzip `229.94 kB`), `dist/assets/index-B2tC8PKh.css` (`13.97 kB`), `dist-single/index.html` (`872.56 kB`), `dist/ai-assets/` (`371.7 KB`).
+  - Browser visual QA (`960×540`) verified Grand Canyon sandstone cliffs/haze, SF Bay shimmering wave-normal ocean with zero floating bridge slivers, Matterhorn/Zermatt snow-capped peaks & conifers, and Aspen KASE 33 runway spawn (`0` WebGL/shader/JS/non-`.mp3` errors). Note: Matterhorn shows a real-world ArcGIS winter-vs-summer satellite imagery seam over the valley floor; `.mp3` returns `HTTP/2 200` on live Pages (headless proxy blocks `.mp3`).
 
 ## v3.5 Highlights (AI Studio Hybrid Pipeline, Runway Overhaul & v3.0 Realism)
 - **Hybrid AI Studio Media Pipeline (`public/ai-assets/`, `204.9 KB` total / `209,836` bytes — zero secrets in repo)**:

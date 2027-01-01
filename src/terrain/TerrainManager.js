@@ -260,11 +260,23 @@ function createTerrainDetailNormalMap() {
   return tex;
 }
 
-function applyTerrainDetailShader(material, cliffUniforms) {
-  material.customProgramCacheKey = () => 'aeroearth-terrain-v35';
+function applyTerrainDetailShader(material, u) {
+  material.customProgramCacheKey = () => 'aeroearth-terrain-v40';
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uCliffTex = cliffUniforms.uCliffTex;
-    shader.uniforms.uCliffReady = cliffUniforms.uCliffReady;
+    shader.uniforms.uCliffTex = u.uCliffTex;
+    shader.uniforms.uCliffReady = u.uCliffReady;
+    shader.uniforms.uGroundTex = u.uGroundTex;
+    shader.uniforms.uGroundReady = u.uGroundReady;
+    shader.uniforms.uSnowTex = u.uSnowTex;
+    shader.uniforms.uSnowReady = u.uSnowReady;
+    shader.uniforms.uSunDir = u.uSunDir;
+    shader.uniforms.uSnowLine = u.uSnowLine;
+    shader.uniforms.uCliffTint = u.uCliffTint;
+    shader.uniforms.uGroundTint = u.uGroundTint;
+    shader.uniforms.uHazeColor = u.uHazeColor;
+    shader.uniforms.uHazeScale = u.uHazeScale;
+    shader.uniforms.uDetailStrength = u.uDetailStrength;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -284,32 +296,85 @@ function applyTerrainDetailShader(material, cliffUniforms) {
         `#include <common>
         uniform sampler2D uCliffTex;
         uniform float uCliffReady;
+        uniform sampler2D uGroundTex;
+        uniform float uGroundReady;
+        uniform sampler2D uSnowTex;
+        uniform float uSnowReady;
+        uniform vec3 uSunDir;
+        uniform float uSnowLine;
+        uniform vec3 uCliffTint;
+        uniform vec3 uGroundTint;
+        uniform vec3 uHazeColor;
+        uniform float uHazeScale;
+        uniform float uDetailStrength;
         varying vec3 vTerrainWorldPos;
         varying vec3 vTerrainWorldNormal;`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        vec3 twN = normalize(vTerrainWorldNormal);
         float twDist = length(vTerrainWorldPos - cameraPosition);
-        float twDetailFade = 1.0 - smoothstep(600.0, 2800.0, twDist);
-        float twSlope = 1.0 - clamp(vTerrainWorldNormal.y, 0.0, 1.0);
+        float twMacroFade = 1.0 - smoothstep(1400.0, 6800.0, twDist);
+        float twMicroFade = 1.0 - smoothstep(320.0, 1800.0, twDist);
+        float twSlope = 1.0 - clamp(twN.y, 0.0, 1.0);
         float twMicro1 = sin(vTerrainWorldPos.x * 0.24 + vTerrainWorldPos.z * 0.17) * cos(vTerrainWorldPos.z * 0.29 - vTerrainWorldPos.x * 0.13);
         float twMicro2 = sin(vTerrainWorldPos.x * 1.15 - vTerrainWorldPos.z * 0.92) * 0.5;
-        diffuseColor.rgb *= (1.0 + (twMicro1 * 0.035 + twMicro2 * 0.025) * twDetailFade);
-        if (twSlope > 0.20) {
-          float cliffMask = smoothstep(0.20, 0.56, twSlope) * twDetailFade;
+        diffuseColor.rgb *= (1.0 + (twMicro1 * 0.03 + twMicro2 * 0.02) * twMicroFade);
+
+        // Dual-scale ground biome micro-detail over satellite photography
+        if (twSlope < 0.55 && vTerrainWorldPos.y > 2.0) {
+          float flatMask = (1.0 - smoothstep(0.18, 0.55, twSlope)) * twMacroFade;
+          if (uGroundReady > 0.5) {
+            vec3 gMacro = texture2D(uGroundTex, vTerrainWorldPos.xz * 0.014).rgb;
+            vec3 gMicro = texture2D(uGroundTex, vTerrainWorldPos.xz * 0.068).rgb;
+            vec3 gBlend = mix(gMacro, gMicro, 0.42 * twMicroFade);
+            vec3 gMod = clamp(gBlend * 1.45, 0.62, 1.32) * uGroundTint;
+            diffuseColor.rgb *= mix(vec3(1.0), gMod, flatMask * 0.46 * uDetailStrength);
+          } else {
+            diffuseColor.rgb *= mix(vec3(1.0), uGroundTint, flatMask * 0.22);
+          }
+        }
+
+        // True tri-planar cliff strata projection (crisp on every compass face)
+        if (twSlope > 0.16) {
+          float cliffMask = smoothstep(0.16, 0.52, twSlope) * twMacroFade;
           if (uCliffReady > 0.5) {
-            vec2 rockUv = vec2((vTerrainWorldPos.x + vTerrainWorldPos.z) * 0.006, vTerrainWorldPos.y * 0.011);
-            vec3 rockSample = texture2D(uCliffTex, rockUv).rgb;
-            vec3 rockDetail = mix(vec3(1.0), clamp(rockSample * 1.38, 0.55, 1.28), cliffMask * 0.72);
+            vec2 triW = abs(twN.xz);
+            triW /= max(0.001, triW.x + triW.y);
+            vec3 cZYm = texture2D(uCliffTex, vTerrainWorldPos.zy * 0.0045).rgb;
+            vec3 cXYm = texture2D(uCliffTex, vTerrainWorldPos.xy * 0.0045).rgb;
+            vec3 cMacro = cZYm * triW.x + cXYm * triW.y;
+            vec3 cZYf = texture2D(uCliffTex, vTerrainWorldPos.zy * 0.017).rgb;
+            vec3 cXYf = texture2D(uCliffTex, vTerrainWorldPos.xy * 0.017).rgb;
+            vec3 cMicro = cZYf * triW.x + cXYf * triW.y;
+            vec3 rockSample = mix(cMacro, cMicro, 0.42 * twMicroFade);
+            vec3 rockDetail = mix(vec3(1.0), clamp(rockSample * 1.36, 0.52, 1.28) * uCliffTint, cliffMask * 0.78 * uDetailStrength);
             diffuseColor.rgb *= rockDetail;
           } else {
             float strata = sin(vTerrainWorldPos.y * 0.22 + twMicro1 * 1.4) * 0.5 + 0.5;
             float fineStrata = sin(vTerrainWorldPos.y * 0.85 + vTerrainWorldPos.x * 0.03) * 0.5 + 0.5;
-            vec3 rockTint = mix(vec3(0.72, 0.67, 0.62), vec3(0.98, 0.92, 0.84), strata * 0.7 + fineStrata * 0.3);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * rockTint, cliffMask * 0.55);
+            vec3 rockTint = mix(vec3(0.72, 0.67, 0.62), vec3(0.98, 0.92, 0.84), strata * 0.7 + fineStrata * 0.3) * uCliffTint;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * rockTint, cliffMask * 0.58 * uDetailStrength);
           }
-        }`
+        }
+
+        // Dynamic alpine snow & glacier sastrugi splatting
+        float snowMask = smoothstep(uSnowLine - 180.0, uSnowLine + 520.0, vTerrainWorldPos.y) * smoothstep(0.32, 0.68, twN.y);
+        if (snowMask > 0.01) {
+          vec3 sCol = uSnowReady > 0.5
+            ? texture2D(uSnowTex, vTerrainWorldPos.xz * 0.009).rgb
+            : vec3(0.93, 0.96, 1.0);
+          float sparkle = pow(max(dot(twN, normalize(uSunDir)), 0.0), 6.0) * 0.12;
+          vec3 snowRgb = clamp(sCol * 1.08 + vec3(sparkle), 0.78, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowRgb, snowMask * 0.84);
+        }
+
+        // Topographic sun-slope relief & valley aerial perspective
+        float sunDot = clamp(dot(twN, normalize(uSunDir)), 0.0, 1.0);
+        diffuseColor.rgb *= (0.93 + 0.14 * sunDot);
+        float valleyHaze = smoothstep(3200.0, 22000.0, twDist) * exp(-max(0.0, vTerrainWorldPos.y) * 0.00028) * 0.28 * uHazeScale;
+        diffuseColor.rgb = mix(diffuseColor.rgb, uHazeColor, clamp(valleyHaze, 0.0, 0.36));`
       );
   };
 }
@@ -329,11 +394,23 @@ export class TerrainManager {
     const fallbackPx = new Uint8Array([255, 255, 255, 255]);
     this.cliffFallbackTex = new THREE.DataTexture(fallbackPx, 1, 1);
     this.cliffFallbackTex.needsUpdate = true;
-    this.cliffUniforms = {
+    this.terrainUniforms = {
       uCliffTex: { value: this.cliffFallbackTex },
-      uCliffReady: { value: 0.0 }
+      uCliffReady: { value: 0.0 },
+      uGroundTex: { value: this.cliffFallbackTex },
+      uGroundReady: { value: 0.0 },
+      uSnowTex: { value: this.cliffFallbackTex },
+      uSnowReady: { value: 0.0 },
+      uSunDir: { value: new THREE.Vector3(-0.78, 0.28, -0.56).normalize() },
+      uSnowLine: { value: 2900.0 },
+      uCliffTint: { value: new THREE.Color(1, 1, 1) },
+      uGroundTint: { value: new THREE.Color(1, 1, 1) },
+      uHazeColor: { value: new THREE.Color(0xdcc0a8) },
+      uHazeScale: { value: 0.75 },
+      uDetailStrength: { value: 0.85 }
     };
-    this._loadAiCliffTexture();
+    this.cliffUniforms = this.terrainUniforms;
+    this._loadAiTextures();
 
     this.group = new THREE.Group();
     this.group.name = 'AeroEarthTerrain';
@@ -347,23 +424,48 @@ export class TerrainManager {
     this.readyCount = 0;
   }
 
-  _loadAiCliffTexture() {
+  _loadAiTextures() {
     if (typeof window === 'undefined' || typeof Image === 'undefined') return;
     const loader = new THREE.TextureLoader();
-    loader.load(
-      './ai-assets/tex/cliff-rock.webp',
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.anisotropy = 4;
-        this.cliffTex = tex;
-        this.cliffUniforms.uCliffTex.value = tex;
-        this.cliffUniforms.uCliffReady.value = 1.0;
-      },
-      undefined,
-      () => {}
-    );
+    const bindTex = (url, prop, uniformTex, uniformReady, aniso = 4) => {
+      loader.load(
+        url,
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.anisotropy = aniso;
+          this[prop] = tex;
+          this.terrainUniforms[uniformTex].value = tex;
+          this.terrainUniforms[uniformReady].value = 1.0;
+        },
+        undefined,
+        () => {}
+      );
+    };
+    bindTex('./ai-assets/tex/cliff-rock.webp', 'cliffTex', 'uCliffTex', 'uCliffReady', 4);
+    bindTex('./ai-assets/tex/ground-biome.webp', 'groundTex', 'uGroundTex', 'uGroundReady', 4);
+    bindTex('./ai-assets/tex/alpine-snow.webp', 'snowTex', 'uSnowTex', 'uSnowReady', 4);
+  }
+
+  setBiome(biome) {
+    if (!biome) return;
+    const u = this.terrainUniforms;
+    if (Number.isFinite(biome.snowLineM)) u.uSnowLine.value = biome.snowLineM;
+    if (Array.isArray(biome.cliffTint) && biome.cliffTint.length >= 3) {
+      u.uCliffTint.value.setRGB(biome.cliffTint[0], biome.cliffTint[1], biome.cliffTint[2]);
+    }
+    if (Array.isArray(biome.groundTint) && biome.groundTint.length >= 3) {
+      u.uGroundTint.value.setRGB(biome.groundTint[0], biome.groundTint[1], biome.groundTint[2]);
+    }
+    if (typeof biome.hazeColor === 'string') u.uHazeColor.value.set(biome.hazeColor);
+    if (Number.isFinite(biome.hazeScale)) u.uHazeScale.value = biome.hazeScale;
+    if (Number.isFinite(biome.detailStrength)) u.uDetailStrength.value = biome.detailStrength;
+  }
+
+  setSunDir(dirVec) {
+    if (!dirVec) return;
+    this.terrainUniforms.uSunDir.value.copy(dirVec).normalize();
   }
 
   _tileKey(z, x, y) {
@@ -707,6 +809,8 @@ export class TerrainManager {
     this.clearAll();
     this.detailNormalTex?.dispose();
     this.cliffTex?.dispose();
+    this.groundTex?.dispose();
+    this.snowTex?.dispose();
     this.cliffFallbackTex?.dispose();
     this.scene.remove(this.group);
   }

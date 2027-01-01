@@ -9,6 +9,7 @@ import { ELEV_TILE_SIZE, extractDemSubTile } from '../src/terrain/TileLoader.js'
 import { PRESET_LOCATIONS } from '../src/geo/locations.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import AI_BRIEFINGS from '../src/data/aiBriefings.json';
+import AI_BIOMES from '../src/data/aiBiomes.json';
 import {
   createAircraftModel,
   createLoftedWingGeometry,
@@ -222,7 +223,7 @@ describe('OSM Helpers, Replay Manager & 3D Aircraft Models', () => {
 
     // Regression: toggling music off/on with initialized WebAudio must not recurse
     const fakeParam = { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {} };
-    const fakeNode = () => ({ connect() {}, start() {}, stop() {}, gain: fakeParam, frequency: fakeParam, type: 'sine' });
+    const fakeNode = () => ({ connect() {}, start() {}, stop() {}, gain: fakeParam, frequency: fakeParam, detune: fakeParam, type: 'sine' });
     sound.initialized = true;
     sound.master = fakeNode();
     sound.ctx = {
@@ -244,5 +245,63 @@ describe('OSM Helpers, Replay Manager & 3D Aircraft Models', () => {
       globalThis.window = origWindow;
       sound.dispose();
     }
+  });
+
+  it('provides valid AI biome rendering profiles for every preset location plus default', () => {
+    const keys = [...PRESET_LOCATIONS.map((l) => l.id), 'default'];
+    for (const id of keys) {
+      const b = AI_BIOMES[id];
+      expect(b, `missing biome for ${id}`).toBeDefined();
+      expect(Number.isFinite(b.snowLineM)).toBe(true);
+      expect(Array.isArray(b.cliffTint) && b.cliffTint.length === 3).toBe(true);
+      expect(Array.isArray(b.groundTint) && b.groundTint.length === 3).toBe(true);
+      expect(Array.isArray(b.foliageTint) && b.foliageTint.length === 3).toBe(true);
+      expect(b.rockColor).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(b.hazeColor).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(b.detailStrength).toBeGreaterThanOrEqual(0.5);
+      expect(b.detailStrength).toBeLessThanOrEqual(1.1);
+    }
+  });
+
+  it('supports v4.0 GPWS, touchdown screech, flaps servo, and cockpit filter safely', () => {
+    const sound = new SoundEngine();
+    const fakeParam = { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {} };
+    const fakeNode = () => ({ connect() {}, start() {}, stop() {}, gain: fakeParam, frequency: fakeParam, detune: fakeParam, Q: fakeParam, type: 'sine' });
+    sound.initialized = true;
+    sound.master = fakeNode();
+    sound.canopyFilter = fakeNode();
+    sound.engineOsc1 = fakeNode();
+    sound.engineOsc2 = fakeNode();
+    sound.engineOsc3 = fakeNode();
+    sound.engineGain = fakeNode();
+    sound.propLfo = fakeNode();
+    sound.propLfoGain = fakeNode();
+    sound.noiseFilter = fakeNode();
+    sound.noiseGain = fakeNode();
+    sound.jetLowFilter = fakeNode();
+    sound.jetLowGain = fakeNode();
+    sound.airFilter = fakeNode();
+    sound.airGain = fakeNode();
+    sound.sprayFilter = fakeNode();
+    sound.sprayGain = fakeNode();
+    sound.abGain = fakeNode();
+    sound.ctx = {
+      currentTime: 0,
+      createGain: fakeNode,
+      createOscillator: fakeNode,
+      createBiquadFilter: fakeNode,
+      close: async () => {}
+    };
+    const cfg = getAircraftConfig('airliner');
+    const st = createFlightState(cfg, { x: 0, y: 120, z: 0 }, 0);
+    st.altitudeAGL = 120;
+    st.verticalSpeedFpm = -650;
+    expect(() => sound.resetCallouts()).not.toThrow();
+    expect(() => sound.playGpws('500')).not.toThrow();
+    expect(() => sound.playTouchdownScreech(240)).not.toThrow();
+    expect(() => sound.playFlapsServo()).not.toThrow();
+    expect(() => sound.update(st, cfg, false, 'clear', { isCockpit: true, inputState: { pitch: 0.2, roll: 0.1 } })).not.toThrow();
+    expect(sound._passed500).toBe(true);
+    sound.dispose();
   });
 });

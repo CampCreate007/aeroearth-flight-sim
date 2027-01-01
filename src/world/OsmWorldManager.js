@@ -189,20 +189,26 @@ function createRunwayTexture() {
 
 function mergeColoredParts(parts) {
   const totalLen = parts.reduce((acc, p) => acc + p.pos.length, 0);
+  const totalUvLen = parts.reduce((acc, p) => acc + p.uv.length, 0);
   const pos = new Float32Array(totalLen);
   const norm = new Float32Array(totalLen);
   const col = new Float32Array(totalLen);
+  const uv = new Float32Array(totalUvLen);
   let off = 0;
+  let uvOff = 0;
   for (const p of parts) {
     pos.set(p.pos, off);
     norm.set(p.norm, off);
     col.set(p.col, off);
+    uv.set(p.uv, uvOff);
     off += p.pos.length;
+    uvOff += p.uv.length;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return geo;
 }
 
@@ -211,13 +217,23 @@ function pushColoredGeom(parts, geom, r, g, b, tx = 0, ty = 0, tz = 0) {
   g2.translate(tx, ty, tz);
   const pos = g2.attributes.position.array;
   const norm = g2.attributes.normal.array;
+  const srcUv = g2.attributes.uv?.array;
+  const uv = new Float32Array((pos.length / 3) * 2);
+  if (srcUv && srcUv.length === uv.length) {
+    uv.set(srcUv);
+  } else {
+    for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
+      uv[j] = pos[i] * 0.14;
+      uv[j + 1] = pos[i + 1] * 0.14 + pos[i + 2] * 0.14;
+    }
+  }
   const col = new Float32Array(pos.length);
   for (let i = 0; i < pos.length; i += 3) {
     col[i] = r;
     col[i + 1] = g;
     col[i + 2] = b;
   }
-  parts.push({ pos, norm, col });
+  parts.push({ pos, norm, col, uv });
   g2.dispose();
   geom.dispose();
 }
@@ -225,22 +241,22 @@ function pushColoredGeom(parts, geom, r, g, b, tx = 0, ty = 0, tz = 0) {
 function createTreeGeometry() {
   // Organic 4-tier conifer with slightly tapered trunk & layered shaded boughs
   const parts = [];
-  pushColoredGeom(parts, new THREE.CylinderGeometry(0.38, 0.78, 5.2, 7), 0.30, 0.21, 0.14, 0, 2.6, 0);
-  pushColoredGeom(parts, new THREE.ConeGeometry(4.8, 7.0, 9), 0.13, 0.27, 0.14, 0.15, 6.8, -0.1);
-  pushColoredGeom(parts, new THREE.ConeGeometry(4.0, 6.6, 9), 0.16, 0.34, 0.17, -0.12, 9.8, 0.12);
-  pushColoredGeom(parts, new THREE.ConeGeometry(3.0, 5.8, 8), 0.20, 0.41, 0.20, 0.08, 12.6, -0.05);
-  pushColoredGeom(parts, new THREE.ConeGeometry(1.9, 4.6, 7), 0.24, 0.47, 0.24, 0, 15.0, 0);
+  pushColoredGeom(parts, new THREE.CylinderGeometry(0.38, 0.78, 5.2, 7), 0.42, 0.30, 0.20, 0, 2.6, 0);
+  pushColoredGeom(parts, new THREE.ConeGeometry(4.8, 7.0, 9), 0.56, 0.70, 0.54, 0.15, 6.8, -0.1);
+  pushColoredGeom(parts, new THREE.ConeGeometry(4.0, 6.6, 9), 0.66, 0.80, 0.62, -0.12, 9.8, 0.12);
+  pushColoredGeom(parts, new THREE.ConeGeometry(3.0, 5.8, 8), 0.76, 0.90, 0.72, 0.08, 12.6, -0.05);
+  pushColoredGeom(parts, new THREE.ConeGeometry(1.9, 4.6, 7), 0.86, 0.98, 0.80, 0, 15.0, 0);
   return mergeColoredParts(parts);
 }
 
 function createDeciduousTreeGeometry() {
   // Natural multi-cluster broad-leaf park/valley tree
   const parts = [];
-  pushColoredGeom(parts, new THREE.CylinderGeometry(0.35, 0.68, 5.4, 7), 0.33, 0.25, 0.18, 0, 2.7, 0);
-  pushColoredGeom(parts, new THREE.IcosahedronGeometry(3.8, 1), 0.20, 0.36, 0.16, 0.0, 7.6, 0.0);
-  pushColoredGeom(parts, new THREE.IcosahedronGeometry(2.8, 1), 0.25, 0.43, 0.19, 2.0, 6.9, 1.0);
-  pushColoredGeom(parts, new THREE.IcosahedronGeometry(2.7, 1), 0.17, 0.32, 0.15, -1.9, 6.8, -1.2);
-  pushColoredGeom(parts, new THREE.IcosahedronGeometry(2.5, 1), 0.27, 0.46, 0.21, -0.4, 9.2, 0.5);
+  pushColoredGeom(parts, new THREE.CylinderGeometry(0.35, 0.68, 5.4, 7), 0.46, 0.34, 0.24, 0, 2.7, 0);
+  pushColoredGeom(parts, new THREE.IcosahedronGeometry(3.8, 1), 0.70, 0.84, 0.62, 0.0, 7.6, 0.0);
+  pushColoredGeom(parts, new THREE.IcosahedronGeometry(2.8, 1), 0.78, 0.92, 0.68, 2.0, 6.9, 1.0);
+  pushColoredGeom(parts, new THREE.IcosahedronGeometry(2.7, 1), 0.62, 0.76, 0.56, -1.9, 6.8, -1.2);
+  pushColoredGeom(parts, new THREE.IcosahedronGeometry(2.5, 1), 0.84, 0.98, 0.72, -0.4, 9.2, 0.5);
   return mergeColoredParts(parts);
 }
 
@@ -256,16 +272,21 @@ function createRockGeometry() {
   g.computeVertexNormals();
   const non = g.toNonIndexed();
   g.dispose();
-  const pLen = non.attributes.position.array.length;
+  const pArr = non.attributes.position.array;
+  const pLen = pArr.length;
   const col = new Float32Array(pLen);
-  for (let i = 0; i < pLen; i += 3) {
-    const py = non.attributes.position.array[i + 1];
-    const shade = 0.46 + Math.max(0, Math.min(0.24, (py + 2) * 0.05));
-    col[i] = shade * 1.04;
+  const uv = new Float32Array((pLen / 3) * 2);
+  for (let i = 0, j = 0; i < pLen; i += 3, j += 2) {
+    const px = pArr[i], py = pArr[i + 1], pz = pArr[i + 2];
+    const shade = 0.58 + Math.max(0, Math.min(0.28, (py + 2) * 0.06));
+    col[i] = shade * 1.02;
     col[i + 1] = shade * 0.99;
-    col[i + 2] = shade * 0.92;
+    col[i + 2] = shade * 0.95;
+    uv[j] = (px + pz) * 0.12;
+    uv[j + 1] = py * 0.14;
   }
   non.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  non.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return non;
 }
 
@@ -345,11 +366,13 @@ export class OsmWorldManager {
     this.deciduousGeo = createDeciduousTreeGeometry();
     this.rockGeo = createRockGeometry();
     this.treeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
       vertexColors: true,
       roughness: 0.88,
       metalness: 0.0
     });
     this.rockMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
       vertexColors: true,
       roughness: 0.94,
       metalness: 0.02
@@ -396,6 +419,46 @@ export class OsmWorldManager {
       undefined,
       () => {}
     );
+    loader.load(
+      './ai-assets/tex/foliage-canopy.webp',
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 4;
+        const old = this.treeMat.map;
+        this.treeMat.map = tex;
+        this.treeMat.needsUpdate = true;
+        old?.dispose();
+      },
+      undefined,
+      () => {}
+    );
+    loader.load(
+      './ai-assets/tex/cliff-rock.webp',
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 4;
+        const old = this.rockMat.map;
+        this.rockMat.map = tex;
+        this.rockMat.needsUpdate = true;
+        old?.dispose();
+      },
+      undefined,
+      () => {}
+    );
+  }
+
+  setBiome(biome) {
+    if (!biome) return;
+    if (typeof biome.rockColor === 'string') {
+      this.rockMat.color.set(biome.rockColor);
+    }
+    if (Array.isArray(biome.foliageTint) && biome.foliageTint.length >= 3) {
+      this.treeMat.color.setRGB(biome.foliageTint[0], biome.foliageTint[1], biome.foliageTint[2]);
+    }
   }
 
   async _ensureTileTemplate() {
@@ -964,6 +1027,10 @@ export class OsmWorldManager {
         }
 
         const baseElev = sampleGroundWorld(cx, cz);
+        // Filter detached floating bridge/road segments over open bay water (e.g. Golden Gate slivers)
+        if ((baseElev <= 1.2 && minH > 3) || (baseElev <= 0.5 && bboxArea < 2400 && height < 90)) {
+          continue;
+        }
         const yBot = minH > 0 ? baseElev + minH : baseElev - 6;
         const yTop = baseElev + height;
         const [cr, cg, cb] = pickBuildingColor(f.properties, height);
@@ -1184,7 +1251,9 @@ export class OsmWorldManager {
     this.treeGeo.dispose();
     this.deciduousGeo.dispose();
     this.rockGeo.dispose();
+    this.treeMat.map?.dispose();
     this.treeMat.dispose();
+    this.rockMat.map?.dispose();
     this.rockMat.dispose();
     this.lightBulbGeo.dispose();
     this.edgeLightMat.dispose();

@@ -4,7 +4,7 @@ import './styles/main.css';
 import { LocalOrigin } from './geo/projection.js';
 import { PRESET_LOCATIONS } from './geo/locations.js';
 import { TerrainManager } from './terrain/TerrainManager.js';
-import { Atmosphere } from './world/Atmosphere.js';
+import { Atmosphere, TIME_PRESETS } from './world/Atmosphere.js';
 import { OsmWorldManager } from './world/OsmWorldManager.js';
 import { WeatherManager } from './world/WeatherManager.js';
 import { ReplayManager } from './world/ReplayManager.js';
@@ -20,6 +20,7 @@ import { Minimap, WorldMapModal } from './ui/Minimap.js';
 import { InputManager } from './input/InputManager.js';
 import { TouchControls } from './input/TouchControls.js';
 import { OverlayUI } from './ui/OverlayUI.js';
+import AI_BIOMES from './data/aiBiomes.json';
 
 const CAMERA_MODES = ['Chase', 'Cockpit', 'FPV', 'Orbit'];
 const MAP_LAYERS = [
@@ -196,6 +197,7 @@ class AeroEarthApp {
         );
         if (spawnOnRunway) this.sound.playAtc('takeoff');
         else if (this.currentConfig.type === 'multicopter') this.sound.playAtc('fpv');
+        else this.sound.playAtc('airborne');
       },
       onTeleport: (loc) => {
         this.teleportTo(loc);
@@ -204,6 +206,7 @@ class AeroEarthApp {
       onCycleLayer: () => this.cycleLayer(),
       onTimePreset: (key) => {
         this.atmosphere.setTimePreset(key);
+        this.terrain.setSunDir?.(TIME_PRESETS[key]?.sunDir || TIME_PRESETS.golden.sunDir);
         const nightFactor = key === 'night' ? 1.0 : key === 'dusk' ? 0.65 : key === 'dawn' ? 0.35 : 0.0;
         this.osm.setNightFactor(nightFactor);
       },
@@ -339,12 +342,17 @@ class AeroEarthApp {
     }
   }
 
+  _getBiomeForLocation(loc) {
+    return AI_BIOMES[loc?.id] || AI_BIOMES.default;
+  }
+
   loadAircraftAndLocation(aircraftId, location, keepPaused = false, forceRunway = undefined) {
     this.currentConfig = getAircraftConfig(aircraftId);
     this.currentLocation = location;
     this.startOnRunway = forceRunway ?? Boolean(location.onRunway);
     this.sound.setAircraft(aircraftId);
     this.sound.setMusicForAircraft(aircraftId);
+    this.sound.resetCallouts?.();
     this.replay.exitReplay();
     this.replay.clear();
     this.ui?.hideReplayBar();
@@ -358,6 +366,12 @@ class AeroEarthApp {
     this.terrain.origin = this.origin;
     this.osm.clearAll();
     this.osm.origin = this.origin;
+    const biome = this._getBiomeForLocation(location);
+    this.terrain.setBiome?.(biome);
+    this.osm.setBiome?.(biome);
+    this.atmosphere.applyBiomeHaze?.(biome);
+    const preset = TIME_PRESETS[this.atmosphere.presetKey] || TIME_PRESETS.golden;
+    this.terrain.setSunDir?.(preset.sunDir);
     this.effects.clear();
     this.challenge.clear();
     this.minimap.clearTrail();
@@ -455,6 +469,9 @@ class AeroEarthApp {
     }
     this.state.gearDown = !this.state.gearDown;
     this.sound.playGearMotor(this.state.gearDown);
+    if (this.state.gearDown && this.state.altitudeAGL < 400 && !this.state.onGround) {
+      this.sound.playAtc('gear');
+    }
     this.touch.syncState(this.state, this.currentConfig);
     this.ui.showToast(this.state.gearDown ? 'Landing Gear DOWN' : 'Landing Gear UP');
   }
@@ -491,6 +508,7 @@ class AeroEarthApp {
   cycleFlaps() {
     if (!this.currentConfig.flapSteps?.length) return;
     this.state.flapsIndex = (this.state.flapsIndex + 1) % this.currentConfig.flapSteps.length;
+    this.sound.playFlapsServo?.();
     this.ui.showToast(`Flaps ${this.currentConfig.flapSteps[this.state.flapsIndex]}°`);
   }
 
@@ -775,6 +793,8 @@ class AeroEarthApp {
         this.ui.showToast('Landing Gear Auto-Deployed');
       }
       if (!wasOnGround && this.state.onGround && !this.state.crashed && this.currentConfig.type === 'fixed-wing' && now > (this.runwaySpawnGraceUntil || 0)) {
+        this.sound.playTouchdownScreech?.(this.state.lastTouchdownFpm);
+        this.effects.emitTouchdownSmoke?.(this.state.position, totalWind);
         this.sound.playAtc('touchdown');
         this.ui.showToast(`Touchdown! (-${this.state.lastTouchdownFpm} FPM) — Idle or hold B to stop`);
       }
@@ -815,14 +835,20 @@ class AeroEarthApp {
       this.aircraftModel,
       totalWind,
       effectiveGround,
-      () => this.sound.playSonicBoom()
+      () => {
+        this.sound.playSonicBoom();
+        this.sound.playAtc('supersonic');
+      }
     );
     this.challenge.update(dt, this.aircraftModel.position, (idx, total, completed, sec) => {
       this.sound.playChime(completed ? 880 : 660, completed ? 0.45 : 0.18);
       this.ui.showToast(completed ? `Course complete in ${sec.toFixed(1)}s!` : `Ring ${idx}/${total}`);
     });
 
-    this.sound.update(this.state, this.currentConfig, this.paused, this.weatherMode);
+    this.sound.update(this.state, this.currentConfig, this.paused, this.weatherMode, {
+      isCockpit: CAMERA_MODES[this.camModeIdx] === 'Cockpit',
+      inputState
+    });
     this.renderer.render(this.scene, this.camera);
 
     this.hud.render(this.state, this.currentConfig, this.challenge.getStatus(), {

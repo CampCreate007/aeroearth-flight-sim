@@ -214,7 +214,10 @@ export class Atmosphere {
     this.skyDome.renderOrder = -10;
     this.scene.add(this.skyDome);
 
-    // Animated Sea-Level Ocean Plane (y = 0)
+    // Animated Sea-Level Ocean Plane (y = 0) with dual-octave scrolling wave normal map
+    const flatNormalPx = new Uint8Array([128, 128, 255, 255]);
+    this.waterFallbackTex = new THREE.DataTexture(flatNormalPx, 1, 1);
+    this.waterFallbackTex.needsUpdate = true;
     this.oceanUniforms = {
       uTime: { value: 0.0 },
       uSunDir: { value: new THREE.Vector3(-0.78, 0.24, -0.58).normalize() },
@@ -222,7 +225,9 @@ export class Atmosphere {
       uDeep: { value: new THREE.Color(0x0b2a44) },
       uShallow: { value: new THREE.Color(0x1a5674) },
       uHorizon: { value: new THREE.Color(0xe8a87c) },
-      uCamPos: { value: new THREE.Vector3() }
+      uCamPos: { value: new THREE.Vector3() },
+      uWaterNormal: { value: this.waterFallbackTex },
+      uWaterNormalReady: { value: 0.0 }
     };
     const oceanGeo = new THREE.PlaneGeometry(180000, 180000, 1, 1);
     oceanGeo.rotateX(-Math.PI / 2);
@@ -249,27 +254,42 @@ export class Atmosphere {
         uniform vec3 uShallow;
         uniform vec3 uHorizon;
         uniform vec3 uCamPos;
+        uniform sampler2D uWaterNormal;
+        uniform float uWaterNormalReady;
         varying vec3 vWorldPos;
 
         void main() {
           vec3 V = normalize(uCamPos - vWorldPos);
           float dist = length(uCamPos - vWorldPos);
           float w1 = sin(vWorldPos.x * 0.018 + uTime * 1.1) * cos(vWorldPos.z * 0.015 - uTime * 0.8);
-          float w2 = sin(vWorldPos.x * 0.043 - vWorldPos.z * 0.031 + uTime * 1.7);
-          vec3 N = normalize(vec3((w1 + w2 * 0.5) * 0.012, 1.0, (w1 - w2 * 0.5) * 0.012));
+          vec3 N;
+          if (uWaterNormalReady > 0.5) {
+            vec2 uv1 = vWorldPos.xz * 0.0055 + vec2(uTime * 0.018, -uTime * 0.012);
+            vec2 uv2 = vWorldPos.xz * 0.017 + vec2(-uTime * 0.026, uTime * 0.021);
+            vec3 n1 = texture2D(uWaterNormal, uv1).rgb * 2.0 - 1.0;
+            vec3 n2 = texture2D(uWaterNormal, uv2).rgb * 2.0 - 1.0;
+            float nearFade = 1.0 - smoothstep(4000.0, 32000.0, dist);
+            vec2 chop = (n1.xy * 0.6 + n2.xy * 0.4) * (0.28 + 0.36 * nearFade);
+            N = normalize(vec3(chop.x, 1.0, chop.y));
+          } else {
+            float w2 = sin(vWorldPos.x * 0.043 - vWorldPos.z * 0.031 + uTime * 1.7);
+            N = normalize(vec3((w1 + w2 * 0.5) * 0.016, 1.0, (w1 - w2 * 0.5) * 0.016));
+          }
 
           float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-          vec3 base = mix(uDeep, uShallow, 0.25 + 0.15 * w1);
-          vec3 col = mix(base, uHorizon, fresnel * 0.65);
+          float waveCrest = clamp(0.25 + 0.15 * w1 + length(N.xz) * 0.65, 0.0, 1.0);
+          vec3 base = mix(uDeep, uShallow, waveCrest);
+          vec3 col = mix(base, uHorizon, fresnel * 0.68);
 
           vec3 H = normalize(normalize(uSunDir) + V);
-          float spec = pow(max(dot(N, H), 0.0), 120.0);
-          col += uSunColor * spec * 1.15;
+          float spec = pow(max(dot(N, H), 0.0), 140.0);
+          float broadSpec = pow(max(dot(N, H), 0.0), 28.0);
+          col += uSunColor * (spec * 1.45 + broadSpec * 0.16);
 
           float fogFactor = 1.0 - exp(-pow(dist * 0.000018, 2.0));
           col = mix(col, uHorizon, clamp(fogFactor, 0.0, 0.92));
 
-          gl_FragColor = vec4(col, 0.90);
+          gl_FragColor = vec4(col, 0.92);
         }
       `
     });
@@ -278,12 +298,36 @@ export class Atmosphere {
     this.ocean.renderOrder = 1;
     this.scene.add(this.ocean);
 
-    // Instanced Cloud Deck
+    // Instanced 3D Layered Volumetric Cumulus Cloud Deck (dual offset horizontal puffs in 1 draw call)
     this.cloudCount = isMobile ? 65 : 115;
     this.cloudData = [];
     this.cloudTex = createCloudTexture();
-    const cloudGeo = new THREE.PlaneGeometry(1, 1);
-    cloudGeo.rotateX(-Math.PI / 2);
+    const buildCloudGeo = () => {
+      const p1 = new THREE.PlaneGeometry(1, 1);
+      p1.rotateX(-Math.PI / 2);
+      const p2 = new THREE.PlaneGeometry(0.76, 0.72);
+      p2.rotateX(-Math.PI / 2);
+      p2.rotateY(Math.PI * 0.42);
+      p2.translate(0.06, 110, -0.04);
+      const p1n = p1.toNonIndexed();
+      const p2n = p2.toNonIndexed();
+      const pos1 = p1n.attributes.position.array;
+      const pos2 = p2n.attributes.position.array;
+      const uv1 = p1n.attributes.uv.array;
+      const uv2 = p2n.attributes.uv.array;
+      const pos = new Float32Array(pos1.length + pos2.length);
+      pos.set(pos1, 0);
+      pos.set(pos2, pos1.length);
+      const uv = new Float32Array(uv1.length + uv2.length);
+      uv.set(uv1, 0);
+      uv.set(uv2, uv1.length);
+      p1.dispose(); p2.dispose(); p1n.dispose(); p2n.dispose();
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      return g;
+    };
+    const cloudGeo = buildCloudGeo();
     const cloudMat = new THREE.MeshBasicMaterial({
       map: this.cloudTex,
       transparent: true,
@@ -313,6 +357,26 @@ export class Atmosphere {
     this.setTimePreset('golden');
     this.setCloudDensity('scattered');
     this._loadAiCloudTexture();
+    this._loadAiOceanTexture();
+  }
+
+  _loadAiOceanTexture() {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      './ai-assets/tex/water-normal.webp',
+      (tex) => {
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 4;
+        this.waterNormalTex = tex;
+        this.oceanUniforms.uWaterNormal.value = tex;
+        this.oceanUniforms.uWaterNormalReady.value = 1.0;
+      },
+      undefined,
+      () => {}
+    );
   }
 
   _loadAiCloudTexture() {
@@ -325,7 +389,7 @@ export class Atmosphere {
         const old = this.cloudTex;
         this.cloudTex = tex;
         this.clouds.material.map = tex;
-        this.clouds.material.opacity = 0.78;
+        this.clouds.material.opacity = 0.68;
         this.clouds.material.alphaTest = 0.01;
         this.clouds.material.needsUpdate = true;
         old?.dispose();
@@ -500,11 +564,25 @@ export class Atmosphere {
     }
   }
 
+  applyBiomeHaze(biome) {
+    if (!biome || !this.scene.fog) return;
+    const preset = TIME_PRESETS[this.presetKey] || TIME_PRESETS.golden;
+    const scale = Number.isFinite(biome.hazeScale) ? Math.max(0.55, Math.min(1.45, biome.hazeScale)) : 1.0;
+    this.scene.fog.density = preset.fogDensity * (0.78 + 0.32 * scale);
+    if (typeof biome.hazeColor === 'string' && this.presetKey !== 'night') {
+      const baseFog = new THREE.Color(preset.fogColor);
+      baseFog.lerp(new THREE.Color(biome.hazeColor), 0.22);
+      this.scene.fog.color.copy(baseFog);
+    }
+  }
+
   dispose() {
     this.skyDome.geometry.dispose();
     this.skyDome.material.dispose();
     this.ocean.geometry.dispose();
     this.ocean.material.dispose();
+    this.waterNormalTex?.dispose();
+    this.waterFallbackTex?.dispose();
     this.clouds.geometry.dispose();
     this.clouds.material.dispose();
     this.cloudTex.dispose();

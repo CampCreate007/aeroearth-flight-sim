@@ -1,6 +1,8 @@
 {
   "hasMusicMp3": false,
   "hasAtcMp3": true,
+  "hasGpwsMp3": true,
   "hasTextures": true,
+  "hasBiomeTextures": true,
   "hasCards": true
 }

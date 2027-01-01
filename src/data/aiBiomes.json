@@ -1,0 +1,290 @@
+{
+  "grand-canyon": {
+    "biomeType": "canyon",
+    "snowLineM": 9999,
+    "cliffTint": [
+      1.25,
+      0.75,
+      0.6
+    ],
+    "groundTint": [
+      1.15,
+      0.85,
+      0.78
+    ],
+    "rockColor": "#b85d38",
+    "foliageTint": [
+      0.9,
+      0.95,
+      0.8
+    ],
+    "hazeColor": "#d4a373",
+    "hazeScale": 1.2,
+    "detailStrength": 0.95,
+    "ambientSoundscape": "canyon_wind"
+  },
+  "iowa-farmlands": {
+    "biomeType": "farmland",
+    "snowLineM": 9999,
+    "cliffTint": [
+      0.85,
+      0.85,
+      0.85
+    ],
+    "groundTint": [
+      0.95,
+      1.1,
+      0.8
+    ],
+    "rockColor": "#7c7c7c",
+    "foliageTint": [
+      0.9,
+      1.15,
+      0.78
+    ],
+    "hazeColor": "#b5c7d3",
+    "hazeScale": 0.8,
+    "detailStrength": 0.7,
+    "ambientSoundscape": "rural_meadow"
+  },
+  "swiss-alps": {
+    "biomeType": "alpine",
+    "snowLineM": 2400.0,
+    "cliffTint": [
+      0.7,
+      0.72,
+      0.78
+    ],
+    "groundTint": [
+      0.85,
+      0.9,
+      0.85
+    ],
+    "rockColor": "#595f66",
+    "foliageTint": [
+      0.8,
+      0.95,
+      0.82
+    ],
+    "hazeColor": "#c5d7e8",
+    "hazeScale": 0.6,
+    "detailStrength": 1.0,
+    "ambientSoundscape": "alpine_gust"
+  },
+  "sf-bay": {
+    "biomeType": "coastal",
+    "snowLineM": 9999,
+    "cliffTint": [
+      0.9,
+      0.85,
+      0.8
+    ],
+    "groundTint": [
+      1.0,
+      1.05,
+      0.88
+    ],
+    "rockColor": "#6e665d",
+    "foliageTint": [
+      0.88,
+      1.1,
+      0.82
+    ],
+    "hazeColor": "#cbd5e1",
+    "hazeScale": 0.9,
+    "detailStrength": 0.8,
+    "ambientSoundscape": "coastal_breeze"
+  },
+  "yosemite": {
+    "biomeType": "granite",
+    "snowLineM": 3200.0,
+    "cliffTint": [
+      0.82,
+      0.84,
+      0.88
+    ],
+    "groundTint": [
+      0.92,
+      0.98,
+      0.88
+    ],
+    "rockColor": "#7a7d82",
+    "foliageTint": [
+      0.85,
+      1.05,
+      0.8
+    ],
+    "hazeColor": "#b8c9d9",
+    "hazeScale": 0.7,
+    "detailStrength": 0.95,
+    "ambientSoundscape": "alpine_gust"
+  },
+  "mount-fuji": {
+    "biomeType": "volcanic",
+    "snowLineM": 2600.0,
+    "cliffTint": [
+      0.6,
+      0.6,
+      0.62
+    ],
+    "groundTint": [
+      0.82,
+      0.88,
+      0.82
+    ],
+    "rockColor": "#3b3d40",
+    "foliageTint": [
+      0.82,
+      1.08,
+      0.8
+    ],
+    "hazeColor": "#bccbd8",
+    "hazeScale": 0.75,
+    "detailStrength": 0.9,
+    "ambientSoundscape": "alpine_gust"
+  },
+  "denver-front-range": {
+    "biomeType": "alpine",
+    "snowLineM": 3400.0,
+    "cliffTint": [
+      0.92,
+      0.82,
+      0.75
+    ],
+    "groundTint": [
+      0.98,
+      0.95,
+      0.85
+    ],
+    "rockColor": "#705c4f",
+    "foliageTint": [
+      0.88,
+      1.02,
+      0.82
+    ],
+    "hazeColor": "#c4d2df",
+    "hazeScale": 0.8,
+    "detailStrength": 0.9,
+    "ambientSoundscape": "alpine_gust"
+  },
+  "ksfo": {
+    "biomeType": "airport",
+    "snowLineM": 9999,
+    "cliffTint": [
+      0.85,
+      0.85,
+      0.85
+    ],
+    "groundTint": [
+      0.95,
+      0.98,
+      0.92
+    ],
+    "rockColor": "#696969",
+    "foliageTint": [
+      0.9,
+      1.05,
+      0.85
+    ],
+    "hazeColor": "#cbd5e1",
+    "hazeScale": 0.85,
+    "detailStrength": 0.75,
+    "ambientSoundscape": "coastal_breeze"
+  },
+  "kase": {
+    "biomeType": "airport",
+    "snowLineM": 2800.0,
+    "cliffTint": [
+      0.88,
+      0.85,
+      0.8
+    ],
+    "groundTint": [
+      0.95,
+      1.0,
+      0.9
+    ],
+    "rockColor": "#635f5a",
+    "foliageTint": [
+      0.85,
+      1.08,
+      0.82
+    ],
+    "hazeColor": "#c8d6e3",
+    "hazeScale": 0.7,
+    "detailStrength": 0.9,
+    "ambientSoundscape": "alpine_gust"
+  },
+  "kjfk": {
+    "biomeType": "airport",
+    "snowLineM": 9999,
+    "cliffTint": [
+      0.85,
+      0.85,
+      0.85
+    ],
+    "groundTint": [
+      0.92,
+      0.95,
+      0.9
+    ],
+    "rockColor": "#606060",
+    "foliageTint": [
+      0.88,
+      1.05,
+      0.82
+    ],
+    "hazeColor": "#bac8d6",
+    "hazeScale": 0.9,
+    "detailStrength": 0.7,
+    "ambientSoundscape": "urban_hum"
+  },
+  "manhattan": {
+    "biomeType": "urban",
+    "snowLineM": 9999,
+    "cliffTint": [
+      0.8,
+      0.82,
+      0.85
+    ],
+    "groundTint": [
+      0.88,
+      0.9,
+      0.92
+    ],
+    "rockColor": "#54575c",
+    "foliageTint": [
+      0.85,
+      1.02,
+      0.8
+    ],
+    "hazeColor": "#b8c5d1",
+    "hazeScale": 1.0,
+    "detailStrength": 0.85,
+    "ambientSoundscape": "urban_hum"
+  },
+  "default": {
+    "biomeType": "farmland",
+    "snowLineM": 9999,
+    "cliffTint": [
+      0.85,
+      0.85,
+      0.85
+    ],
+    "groundTint": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "rockColor": "#707070",
+    "foliageTint": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "hazeColor": "#c0cbd5",
+    "hazeScale": 1.0,
+    "detailStrength": 0.8,
+    "ambientSoundscape": "rural_meadow"
+  }
+}

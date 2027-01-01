@@ -281,6 +281,25 @@ export class EffectsManager {
     this.contrailPool.update(dt, 0.1);
   }
 
+  emitTouchdownSmoke(pos, windVec = { x: 0, z: 0 }) {
+    if (!pos) return;
+    const y = pos.y - 1.2;
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 === 0 ? -2.2 : 2.2;
+      const spreadX = side + (Math.random() - 0.5) * 3.4;
+      const spreadZ = (Math.random() - 0.5) * 4.5;
+      this.contrailPool.emit(
+        pos.x + spreadX,
+        y + Math.random() * 0.5,
+        pos.z + spreadZ,
+        (windVec.x || 0) * 0.4 + (Math.random() - 0.5) * 4.2,
+        1.1 + Math.random() * 1.4,
+        (windVec.z || 0) * 0.4 + (Math.random() - 0.5) * 4.2,
+        1.6 + Math.random() * 0.9
+      );
+    }
+  }
+
   dispose() {
     this.sprayPool.dispose();
     this.contrailPool.dispose();

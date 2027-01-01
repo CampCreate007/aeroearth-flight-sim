@@ -26,6 +26,7 @@ TEX_DIR = PUB / "tex"
 CARDS_DIR = PUB / "cards"
 AUDIO_DIR = PUB / "audio"
 BRIEFINGS_PATH = ROOT / "src" / "data" / "aiBriefings.json"
+BIOMES_PATH = ROOT / "src" / "data" / "aiBiomes.json"
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -274,26 +275,26 @@ def generate_music(out_path, prompt):
     return False
 
 
-def generate_atc(out_path, text):
+def generate_atc(out_path, text, voice="Charon", style="Calm, crisp, professional air traffic controller voice over aviation VHF radio.", eq_filter="highpass=f=320,lowpass=f=2900,acompressor=threshold=-16dB:ratio=4,volume=1.2,silenceremove=start_periods=1:start_threshold=-40dB"):
     if out_path.exists() and out_path.stat().st_size > 2000:
         print(f"SKIP {out_path.relative_to(ROOT)} ({out_path.stat().st_size // 1024} KB cached)")
         return True
 
-    models = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"]
+    models = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
     last_err = None
     for model in models:
         try:
-            print(f"GEN_ATC {out_path.name} via {model} ...")
+            print(f"GEN_AUDIO {out_path.name} ({voice}) via {model} ...")
             part = {"text": text}
             if "3.8" in model:
-                part["speechMetadata"] = {"style": "Calm, crisp, professional air traffic controller voice over aviation VHF radio."}
+                part["speechMetadata"] = {"style": style}
             payload = {
                 "contents": [{"parts": [part]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {
                         "voiceConfig": {
-                            "prebuiltVoiceConfig": {"voiceName": "Charon"}
+                            "prebuiltVoiceConfig": {"voiceName": voice}
                         }
                     },
                 },
@@ -310,7 +311,7 @@ def generate_atc(out_path, text):
                 in_args = ["-i", str(in_file)] if is_wav else ["-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(in_file)]
                 cmd = [
                     "ffmpeg", "-y", "-v", "error", *in_args,
-                    "-af", "highpass=f=320,lowpass=f=2900,acompressor=threshold=-16dB:ratio=4,volume=1.2,silenceremove=start_periods=1:start_threshold=-40dB",
+                    "-af", eq_filter,
                     "-ar", "22050", "-ac", "1", "-b:a", "24k", str(out_path)
                 ]
                 subprocess.run(cmd, check=True)
@@ -329,35 +330,38 @@ def generate_atc(out_path, text):
     return False
 
 
+PRESET_LIST = [
+    ("grand-canyon", "Grand Canyon, Arizona"),
+    ("iowa-farmlands", "Heartland Farmlands, Iowa"),
+    ("swiss-alps", "Matterhorn & Zermatt, Swiss Alps"),
+    ("sf-bay", "Golden Gate & SF Bay, California"),
+    ("yosemite", "Yosemite Valley, California"),
+    ("mount-fuji", "Mount Fuji, Honshu, Japan"),
+    ("denver-front-range", "Rocky Mtn Front Range, Colorado"),
+    ("ksfo", "San Francisco Intl Runway 28R (KSFO)"),
+    ("kase", "Aspen Pitkin County Runway 33 (KASE)"),
+    ("kjfk", "JFK Intl Runway 31L (KJFK)"),
+    ("manhattan", "Manhattan & NYC Harbor"),
+]
+
+TEXT_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-4-carbon"]
+
+
 def generate_briefings():
     if BRIEFINGS_PATH.exists() and BRIEFINGS_PATH.stat().st_size > 200:
         print(f"SKIP {BRIEFINGS_PATH.relative_to(ROOT)} ({BRIEFINGS_PATH.stat().st_size} B cached)")
         return True
 
-    locations = [
-        ("grand-canyon", "Grand Canyon, Arizona"),
-        ("iowa-farmlands", "Heartland Farmlands, Iowa"),
-        ("swiss-alps", "Matterhorn & Zermatt, Swiss Alps"),
-        ("sf-bay", "Golden Gate & SF Bay, California"),
-        ("yosemite", "Yosemite Valley, California"),
-        ("mount-fuji", "Mount Fuji, Honshu, Japan"),
-        ("denver-front-range", "Rocky Mtn Front Range, Colorado"),
-        ("ksfo", "San Francisco Intl Runway 28R (KSFO)"),
-        ("kase", "Aspen Pitkin County Runway 33 (KASE)"),
-        ("kjfk", "JFK Intl Runway 31L (KJFK)"),
-        ("manhattan", "Manhattan & NYC Harbor"),
-    ]
     prompt = (
         "Return ONLY valid JSON mapping each location ID below to an object with keys: "
         '"callsign" (short ATC/ops facility name, max 18 chars), '
         '"freq" (realistic VHF frequency like "120.50"), '
         '"brief" (one crisp pilot briefing sentence, max 14 words), '
         '"tip" (short flight tip, max 9 words). Locations:\n'
-        + "\n".join(f"- {k}: {v}" for k, v in locations)
+        + "\n".join(f"- {k}: {v}" for k, v in PRESET_LIST)
     )
-    models = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-2.5-flash"]
     last_err = None
-    for model in models:
+    for model in TEXT_MODELS:
         try:
             print(f"GEN_JSON aiBriefings.json via {model} ...")
             res = post_json(
@@ -370,7 +374,7 @@ def generate_briefings():
             )
             txt = res["candidates"][0]["content"]["parts"][0]["text"]
             data = json.loads(txt)
-            missing = [k for k, _ in locations if k not in data]
+            missing = [k for k, _ in PRESET_LIST if k not in data]
             if missing:
                 raise RuntimeError(f"Missing keys: {missing}")
             BRIEFINGS_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -383,10 +387,67 @@ def generate_briefings():
     return False
 
 
+def generate_biomes():
+    if BIOMES_PATH.exists() and BIOMES_PATH.stat().st_size > 400:
+        print(f"SKIP {BIOMES_PATH.relative_to(ROOT)} ({BIOMES_PATH.stat().st_size} B cached)")
+        return True
+
+    prompt = (
+        "Return ONLY valid JSON mapping each location ID below PLUS \"default\" to a realistic flight-simulator biome rendering profile object with exact keys:\n"
+        '- "biomeType": one of "canyon", "farmland", "alpine", "coastal", "granite", "volcanic", "urban", "airport"\n'
+        '- "snowLineM": number in meters (e.g. 2250 Swiss Alps, 2850 Mt Fuji, 2750 Aspen, 3200 Denver, 9999 Grand Canyon/SF/NYC/Iowa/KSFO/KJFK/default)\n'
+        '- "cliffTint": [r, g, b] floats in 0.55..1.25 (e.g. warm red sandstone for Grand Canyon, cool grey granite for Yosemite/Alps, dark basalt for Mt Fuji)\n'
+        '- "groundTint": [r, g, b] floats in 0.78..1.18\n'
+        '- "rockColor": hex string "#rrggbb" for 3D boulders\n'
+        '- "foliageTint": [r, g, b] floats in 0.75..1.20\n'
+        '- "hazeColor": hex string "#rrggbb" for valley aerial perspective\n'
+        '- "hazeScale": float in 0.4..1.4\n'
+        '- "detailStrength": float in 0.55..1.05\n'
+        '- "ambientSoundscape": one of "canyon_wind", "rural_meadow", "alpine_gust", "coastal_breeze", "urban_hum"\n\n'
+        "Locations:\n"
+        + "\n".join(f"- {k}: {v}" for k, v in PRESET_LIST)
+        + "\n- default: Generic Earth Terrain"
+    )
+    last_err = None
+    for model in TEXT_MODELS:
+        try:
+            print(f"GEN_JSON aiBiomes.json via {model} ...")
+            res = post_json(
+                f"{BASE_URL}/models/{model}:generateContent",
+                {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json"},
+                },
+                timeout=90,
+            )
+            txt = res["candidates"][0]["content"]["parts"][0]["text"]
+            data = json.loads(txt)
+            required_ids = [k for k, _ in PRESET_LIST] + ["default"]
+            missing = [k for k in required_ids if k not in data]
+            if missing:
+                raise RuntimeError(f"Missing biome keys: {missing}")
+            # Clamp values to safe rendering ranges
+            for k, b in data.items():
+                b["snowLineM"] = max(500, min(9999, float(b.get("snowLineM", 3200))))
+                b["cliffTint"] = [max(0.55, min(1.25, float(c))) for c in (b.get("cliffTint") or [1, 1, 1])[:3]]
+                b["groundTint"] = [max(0.78, min(1.18, float(c))) for c in (b.get("groundTint") or [1, 1, 1])[:3]]
+                b["foliageTint"] = [max(0.75, min(1.20, float(c))) for c in (b.get("foliageTint") or [1, 1, 1])[:3]]
+                b["hazeScale"] = max(0.4, min(1.4, float(b.get("hazeScale", 0.75))))
+                b["detailStrength"] = max(0.55, min(1.05, float(b.get("detailStrength", 0.85))))
+            BIOMES_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            print(f"OK   {BIOMES_PATH.relative_to(ROOT)} ({BIOMES_PATH.stat().st_size} B)")
+            return True
+        except Exception as e:
+            last_err = str(e)[:240]
+            print(f"WARN {model} failed for biomes: {last_err}")
+    print(f"ERR  Could not generate biomes: {last_err}", file=sys.stderr)
+    return False
+
+
 def main():
     ok = True
 
-    # A. Nano Banana 3 Textures & Sprite
+    # A. Nano Banana 3 Textures & Sprite (regenerable on Paid Tier)
     ok &= generate_image(
         TEX_DIR / "facade-glass.webp",
         "Orthographic straight-on flat architectural texture of a modern Manhattan skyscraper glass curtain wall with dark steel mullions, subtle blue-grey reflections and varied office window interiors, perfectly grid-aligned, flat even diffuse lighting, seamless tileable texture, no perspective distortion, no sky.",
@@ -407,6 +468,27 @@ def main():
         "Single isolated photorealistic sunlit white volumetric cumulus cloud puff seen from slightly above, soft wispy feathered edges fading smoothly to full transparency, warm bright sunlit top, soft cool grey underside, zero background, zero frame, centered with generous margin.",
         256, 256, aspect_ratio="1:1", quality=78, transparent=True,
     )
+    # v4.0 Biome Landscape PBR Textures
+    ok &= generate_image(
+        TEX_DIR / "ground-biome.webp",
+        "Seamless tileable top-down orthographic natural landscape micro-detail texture blending fine meadow grass tufts, forest canopy grain, earthy soil pebbles and subtle terrain texture, neutral mid-tone grey-green-ochre value suitable for multiplicative blending over satellite photography, completely flat even diffuse overcast lighting, zero shadows, zero text, zero borders.",
+        512, 512, aspect_ratio="1:1", quality=72, seamless=True,
+    )
+    ok &= generate_image(
+        TEX_DIR / "alpine-snow.webp",
+        "Seamless tileable top-down orthographic alpine glacier snow and wind-sculpted sastrugi snowdrift surface texture, crisp white and very pale cool ice-blue micro ripples and subtle crystalline grain, flat even diffuse lighting, no dark shadows, no rocks, no borders.",
+        512, 512, aspect_ratio="1:1", quality=70, seamless=True,
+    )
+    ok &= generate_image(
+        TEX_DIR / "water-normal.webp",
+        "Seamless tileable top-down grayscale heightfield of natural ocean water ripples and small wind waves, smooth continuous wave crests and troughs in balanced mid-grey, no foam, no borders, no perspective.",
+        256, 256, aspect_ratio="1:1", quality=82, seamless=True,
+    )
+    ok &= generate_image(
+        TEX_DIR / "foliage-canopy.webp",
+        "Seamless tileable close-up natural forest conifer pine needles and dappled green woodland leaf foliage texture, deep natural forest greens with rich organic micro-detail, flat diffuse lighting, no sky, no borders.",
+        256, 256, aspect_ratio="1:1", quality=74, seamless=True,
+    )
 
     # 5 Hangar Showcase Cards
     cards = [
@@ -422,7 +504,7 @@ def main():
             prompt, 320, 180, aspect_ratio="16:9", quality=74, crop_aspect=True,
         )
 
-    # B. Lyria 3 Adaptive Music Loops
+    # B. Lyria 3 Adaptive Music Loops (Paid Tier auto-enables)
     ok &= generate_music(
         AUDIO_DIR / "theme-scenic.mp3",
         "A 30-second lush soaring cinematic flight soundtrack with warm sweeping strings, airy analog synth pads, and gentle rhythmic piano pulse at 92 BPM in D major, uplifting aviation wonder, steady ambient energy for seamless looping, purely instrumental, no vocals.",
@@ -438,18 +520,38 @@ def main():
         ("atc-approach", "AeroEarth flight, runway in sight, cleared to land, check gear down and locked."),
         ("atc-touchdown", "Smooth touchdown, welcome down. Exit runway when able, contact ground."),
         ("atc-fpv", "FPV airlink locked, telemetry green, airspace clear for high-speed run."),
+        ("atc-airborne", "AeroEarth flight, radar contact, cleared direct, enjoy the skies."),
+        ("atc-gear", "Roger, gear down, three green, cleared to land."),
+        ("atc-supersonic", "Mach one confirmed, sonic boom clear of airspace."),
     ]
     for key, line in atc_clips:
         ok &= generate_atc(AUDIO_DIR / f"{key}.mp3", line)
 
-    # D. Gemini Flash Flight Briefings JSON
+    # C2. Gemini TTS GPWS Cockpit Avionics Callouts
+    gpws_style = "Firm, crisp, dry synthetic cockpit avionics GPWS voice alert, no emotion, concise."
+    gpws_eq = "highpass=f=350,lowpass=f=3400,acompressor=threshold=-14dB:ratio=4,volume=1.25,silenceremove=start_periods=1:start_threshold=-40dB"
+    gpws_clips = [
+        ("gpws-500", "Five hundred."),
+        ("gpws-100", "One hundred."),
+        ("gpws-flare", "Fifty. Retard."),
+        ("gpws-pullup", "Terrain! Terrain! Pull up!"),
+        ("gpws-stall", "Stall! Stall! Push nose down."),
+        ("gpws-gear", "Too low. Gear."),
+    ]
+    for key, line in gpws_clips:
+        ok &= generate_atc(AUDIO_DIR / f"{key}.mp3", line, voice="Fenrir", style=gpws_style, eq_filter=gpws_eq)
+
+    # D. Gemini Flash Flight Briefings & Biomes JSON
     ok &= generate_briefings()
+    ok &= generate_biomes()
 
     # Write manifest dynamically so Paid Tier upgrades (e.g. Lyria MP3s) activate automatically
     manifest = {
         "hasMusicMp3": (AUDIO_DIR / "theme-scenic.mp3").exists() and (AUDIO_DIR / "theme-adrenaline.mp3").exists(),
         "hasAtcMp3": all((AUDIO_DIR / f"{k}.mp3").exists() for k, _ in atc_clips),
+        "hasGpwsMp3": all((AUDIO_DIR / f"{k}.mp3").exists() for k, _ in gpws_clips),
         "hasTextures": all((TEX_DIR / f).exists() for f in ("facade-glass.webp", "runway-asphalt.webp", "cliff-rock.webp", "cloud-puff.webp")),
+        "hasBiomeTextures": all((TEX_DIR / f).exists() for f in ("ground-biome.webp", "alpine-snow.webp", "water-normal.webp", "foliage-canopy.webp")),
         "hasCards": all((CARDS_DIR / f"{cid}.webp").exists() for cid, _ in cards),
     }
     manifest_path = ROOT / "src" / "data" / "aiManifest.json"
