@@ -182,12 +182,15 @@ export class Atmosphere {
           float h = dir.y;
           vec3 col;
           if (h >= 0.0) {
-            float t = pow(clamp(h, 0.0, 1.0), 0.52);
+            float t = pow(clamp(h, 0.0, 1.0), 0.48);
             col = mix(uHorizon, uZenith, t);
-            // Mie scattering glow around sun
+            // Soft Rayleigh horizon veil & natural Mie solar corona
+            float horizonBand = exp(-h * 7.5);
+            col = mix(col, uHorizon * 1.06, horizonBand * 0.32);
             float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += uSunColor * pow(sunAmt, 10.0) * 0.28;
-            col += uSunColor * smoothstep(0.9990, 0.9997, sunAmt) * 2.2;
+            col += uSunColor * pow(sunAmt, 6.0) * 0.22;
+            col += uSunColor * pow(sunAmt, 42.0) * 0.55;
+            col += mix(uSunColor, vec3(1.0), 0.65) * smoothstep(0.9986, 0.99975, sunAmt) * 2.1;
           } else {
             float t = clamp(-h * 4.5, 0.0, 1.0);
             col = mix(uHorizon, uGround, t);
@@ -309,6 +312,27 @@ export class Atmosphere {
 
     this.setTimePreset('golden');
     this.setCloudDensity('scattered');
+    this._loadAiCloudTexture();
+  }
+
+  _loadAiCloudTexture() {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      './ai-assets/tex/cloud-puff.webp',
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const old = this.cloudTex;
+        this.cloudTex = tex;
+        this.clouds.material.map = tex;
+        this.clouds.material.opacity = 0.78;
+        this.clouds.material.alphaTest = 0.01;
+        this.clouds.material.needsUpdate = true;
+        old?.dispose();
+      },
+      undefined,
+      () => {}
+    );
   }
 
   setTimePreset(key) {

@@ -124,6 +124,8 @@ export function createFlightState(config, startPos = { x: 0, y: 400, z: 0 }, hea
     aoaDeg: 0,
     gLoad: 1.0,
     onGround: onRunway,
+    lastTouchdownFpm: 0,
+    autoGearDeployed: false,
     stalling: false,
     terrainWarning: false,
     crashed: false,
@@ -148,10 +150,28 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
   const sensitivity = safe(options.sensitivity ?? input.sensitivity, 1.0);
   state.onRunway = Boolean(options.onRunway);
 
-  // Smooth retractable gear transition
+  const wasOnGround = state.onGround;
+  const preAgl = Math.max(0, state.position.y - (config.gearHeight || 2.0) - groundElev);
+
+  // Auto-gear assist on final approach when flightAssist is enabled
+  if (
+    state.flightAssist &&
+    config.retractableGear &&
+    !state.gearDown &&
+    !state.onGround &&
+    (
+      (preAgl < 105 && state.velocity.y < -0.5 && state.airspeedKts < config.stallKts * 2.0) ||
+      (state.onRunway && preAgl < 150 && state.velocity.y < -0.2)
+    )
+  ) {
+    state.gearDown = true;
+    state.autoGearDeployed = true;
+  }
+
+  // Smooth retractable gear transition (faster lock when deploying below 120m AGL)
   if (config.retractableGear) {
     const targetGear = state.gearDown ? 1 : 0;
-    const step = dt * 0.75;
+    const step = dt * (targetGear === 1 && preAgl < 120 ? 1.6 : 0.75);
     if (state.gearDeploy < targetGear) state.gearDeploy = Math.min(1, state.gearDeploy + step);
     else if (state.gearDeploy > targetGear) state.gearDeploy = Math.max(0, state.gearDeploy - step);
   } else {
@@ -159,11 +179,13 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
     state.gearDeploy = 1;
   }
 
-  // Throttle management
+  // Throttle management (keyboard hover spring return for multicopter when idle)
   if (typeof input.throttleTarget === 'number' && Number.isFinite(input.throttleTarget)) {
     state.throttle = clamp(input.throttleTarget, 0, 1);
   } else if (input.throttleDelta) {
-    state.throttle = clamp(state.throttle + input.throttleDelta * dt * 0.55, 0, 1);
+    state.throttle = clamp(state.throttle + input.throttleDelta * dt * (config.type === 'multicopter' ? 0.9 : 0.55), 0, 1);
+  } else if (config.type === 'multicopter' && state.droneHoverMode && !state.onGround) {
+    state.throttle += (0.5 - state.throttle) * Math.min(1, dt * 6);
   }
 
   const rawPitch = clamp(safe(input.pitch), -1, 1);
@@ -203,11 +225,12 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
   state.airbrake = Boolean(input.airbrake);
 
   const prevVy = state.velocity.y;
+  const obstacleHit = options.obstacleHit || null;
 
   if (config.type === 'multicopter') {
     _stepMulticopter(state, config, pitchIn, rollIn, yawIn, dt, windVec);
   } else {
-    _stepFixedWing(state, config, pitchIn, rollIn, yawIn, Boolean(input.boost), dt, windVec);
+    _stepFixedWing(state, config, pitchIn, rollIn, yawIn, Boolean(input.boost), dt, windVec, groundElev);
   }
 
   // Position integration
@@ -215,19 +238,57 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
   state.position.y = safe(state.position.y + state.velocity.y * dt);
   state.position.z = safe(state.position.z + state.velocity.z * dt);
 
-  // Ground collision / smooth landing rollout (runway-aware)
+  // 3D building / obstacle wall collision (skip while on a runway; forgiving bounce-slide for drones)
+  if (obstacleHit?.hit && !state.onRunway) {
+    state.position.x = safe(state.position.x + (obstacleHit.pushX || 0));
+    state.position.z = safe(state.position.z + (obstacleHit.pushZ || 0));
+    const nx = obstacleHit.normalX || 0;
+    const nz = obstacleHit.normalZ || 0;
+    const vn = state.velocity.x * nx + state.velocity.z * nz;
+    if (config.type === 'multicopter') {
+      if (-vn >= 22) {
+        state.velocity.x = 0;
+        state.velocity.y = 0;
+        state.velocity.z = 0;
+        state.crashed = true;
+      } else {
+        if (vn < 0) {
+          state.velocity.x -= 1.35 * vn * nx;
+          state.velocity.z -= 1.35 * vn * nz;
+        }
+        state.velocity.x *= 0.78;
+        state.velocity.z *= 0.78;
+      }
+    } else {
+      state.velocity.x = 0;
+      state.velocity.y = 0;
+      state.velocity.z = 0;
+      state.crashed = true;
+    }
+  }
+
+  // Ground collision / rooftop landing / smooth landing rollout (runway-aware with contact hysteresis)
+  const effectiveGround = obstacleHit?.onRoof ? Math.max(groundElev, obstacleHit.roofY) : groundElev;
   const gearH = config.gearHeight || 2.0;
-  const minCenterY = groundElev + gearH;
+  const minCenterY = effectiveGround + gearH;
+  const groundedBand = state.onGround && state.velocity.y <= 1.2 ? minCenterY + 0.45 : minCenterY;
   const eulers = getEulerFromQuat(state.quaternion);
 
-  if (state.position.y <= minCenterY) {
+  if (state.position.y <= groundedBand) {
     const impactSpeed = -state.velocity.y;
-    const bellyLanding = config.retractableGear && state.gearDeploy < 0.7 && !state.onGround;
+    const bellyLanding = config.retractableGear && !state.gearDown && state.gearDeploy < 0.35 && !state.onGround && impactSpeed > 5.0;
+    const maxSafeImpact = config.type === 'multicopter'
+      ? 18
+      : state.onRunway
+        ? 17.5
+        : (config.id === 'bushplane' || config.id === 'cropduster')
+          ? 14.5
+          : 13.0;
+    const maxSafeRoll = state.onRunway ? 48 : 45;
     const hardCrash =
       bellyLanding ||
-      (config.type === 'multicopter'
-        ? impactSpeed > 18
-        : impactSpeed > 11.5 || Math.abs(eulers.rollDeg) > 45);
+      impactSpeed > maxSafeImpact ||
+      (config.type === 'fixed-wing' && Math.abs(eulers.rollDeg) > maxSafeRoll);
 
     if (hardCrash && !state.onGround) {
       state.position.y = minCenterY;
@@ -237,13 +298,21 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
       state.crashed = true;
       state.onGround = true;
     } else {
+      if (!wasOnGround) {
+        state.lastTouchdownFpm = Math.round(Math.max(0, impactSpeed) * MS_TO_FPM);
+      }
       state.position.y = minCenterY;
       if (state.velocity.y < 0) state.velocity.y = 0;
       state.onGround = true;
 
-      // Ground rolling friction & wheel brakes (extra smooth on real runways)
-      const baseFriction = state.onRunway ? 0.45 : config.type === 'multicopter' ? 9.0 : 1.4;
-      const decel = state.airbrake ? 15.0 : baseFriction;
+      // Ground rolling friction, idle auto-braking & wheel brakes
+      const decel = state.airbrake
+        ? 16.0
+        : config.type === 'multicopter'
+          ? 9.0
+          : state.throttle < 0.08
+            ? (state.onRunway ? 4.2 : 5.8)
+            : (state.onRunway ? 0.30 : 1.2);
       const horizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
       if (horizSpeed > 0.01) {
         const nextSpeed = Math.max(0, horizSpeed - decel * dt);
@@ -256,11 +325,23 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
       if (config.hasSpray && horizSpeed < 12) {
         state.hopperPct = Math.min(100, state.hopperPct + dt * 35);
       }
-      // Keep roll level on ground
-      if (Math.abs(eulers.rollDeg) > 0.5) {
+
+      // Always enforce level wings & speed-gated pitch envelope while on landing gear
+      if (config.type === 'fixed-wing') {
+        const spdKts = Math.hypot(state.velocity.x, state.velocity.z) * MS_TO_KTS;
+        const rotFrac = clamp((spdKts - config.stallKts * 0.62) / Math.max(12, config.stallKts * 0.33), 0, 1);
+        const maxGroundPitch = 2.0 + rotFrac * 10.5;
+        const clampedPitch = clamp(eulers.pitchDeg, -0.8, maxGroundPitch);
+        const dampedRoll = clamp(eulers.rollDeg * Math.exp(-dt * 14), -2.5, 2.5);
         state.quaternion = quatFromYawPitchRoll(
           (-eulers.headingDeg * Math.PI) / 180,
-          clamp(eulers.pitchDeg, -3, 14) * DEG2RAD,
+          clampedPitch * DEG2RAD,
+          dampedRoll * DEG2RAD
+        );
+      } else if (Math.abs(eulers.rollDeg) > 0.5 || Math.abs(eulers.pitchDeg) > 0.5) {
+        state.quaternion = quatFromYawPitchRoll(
+          (-eulers.headingDeg * Math.PI) / 180,
+          clamp(eulers.pitchDeg * 0.72, -6, 6) * DEG2RAD,
           eulers.rollDeg * 0.72 * DEG2RAD
         );
       }
@@ -331,34 +412,39 @@ export function stepFlightPhysics(state, config, input, dtRaw, groundElev = 0, w
 }
 
 function _stepMulticopter(state, config, pitchIn, rollIn, yawIn, dt, windVec) {
-  const maxTiltRad = 38 * DEG2RAD;
+  const maxTiltRad = 54 * DEG2RAD;
   const yawRateRad = config.yawRate * DEG2RAD;
   const maxSpeedMs = config.maxSpeedKts / MS_TO_KTS;
 
   if (state.droneHoverMode) {
-    // GPS Hover Mode: pitch/roll commands tilt attitude & auto-levels on release
+    // High-Speed Sport/Hover Mode: W/ArrowUp/Stick-UP (pitchIn < 0) tilts nose DOWN (-54°) to rocket forward (-Z)!
     const cur = getEulerFromQuat(state.quaternion);
-    const targetPitch = -pitchIn * maxTiltRad;
-    const targetRoll = -rollIn * maxTiltRad;
-    const nextYawDeg = cur.headingDeg + yawIn * config.yawRate * dt;
-    const blend = Math.min(1, dt * 7.5);
+    const horizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
+    const targetPitch = clamp(pitchIn, -1, 1) * maxTiltRad;
+    const targetRoll = -clamp(rollIn, -1, 1) * maxTiltRad;
+    // Gentle coordinated yaw carving while banking at high speed; pure strafing when hovering slowly
+    const carveYaw = horizSpeed > 10 ? rollIn * Math.min(1, horizSpeed / 28) * 38 : 0;
+    const nextYawDeg = cur.headingDeg + (yawIn * config.yawRate + carveYaw) * dt;
+    const blend = Math.min(1, dt * 9.5);
     const nextPitch = cur.pitchDeg * DEG2RAD + (targetPitch - cur.pitchDeg * DEG2RAD) * blend;
     const nextRoll = cur.rollDeg * DEG2RAD + (targetRoll - cur.rollDeg * DEG2RAD) * blend;
     state.quaternion = quatFromYawPitchRoll(-nextYawDeg * DEG2RAD, nextPitch, nextRoll);
 
-    // Mid-throttle (0.45..0.55) holds altitude smoothly
-    const dead = Math.abs(state.throttle - 0.5) < 0.05 ? 0 : (state.throttle - 0.5) * 2;
-    const targetVy = dead * 16.5;
-    state.velocity.y += (targetVy - state.velocity.y) * Math.min(1, dt * 4.5);
+    // Mid-throttle (0.46..0.54) holds altitude cleanly; full climb/dive up to 26 m/s
+    const dead = Math.abs(state.throttle - 0.5) < 0.04 ? 0 : (state.throttle - 0.5) * 2;
+    const targetVy = dead * 26;
+    state.velocity.y += (targetVy - state.velocity.y) * Math.min(1, dt * 5.5);
 
-    // Thrust vector projects horizontally based on tilt
+    // Strong 6S thrust vector projection (reaches ~105–118 KTS forward rapidly!)
     const up = rotateVecByQuat(0, 1, 0, state.quaternion);
-    const accelMag = GRAVITY * 2.4;
-    state.velocity.x += (up.x * accelMag - (state.velocity.x - windVec.x) * config.hoverDrag) * dt;
-    state.velocity.z += (up.z * accelMag - (state.velocity.z - windVec.z) * config.hoverDrag) * dt;
+    const accelMag = GRAVITY * 5.2;
+    const isIdle = Math.abs(pitchIn) < 0.05 && Math.abs(rollIn) < 0.05;
+    const drag = state.airbrake ? 3.2 : isIdle ? Math.max(1.35, config.hoverDrag || 0.62) : (config.hoverDrag || 0.62);
+    state.velocity.x += (up.x * accelMag - (state.velocity.x - windVec.x) * drag) * dt;
+    state.velocity.z += (up.z * accelMag - (state.velocity.z - windVec.z) * drag) * dt;
   } else {
     // FPV Acro Mode: full 360° angular rate control + collective thrust along body +Y
-    const pRate = -pitchIn * config.acroPitchRate * DEG2RAD;
+    const pRate = pitchIn * config.acroPitchRate * DEG2RAD;
     const rRate = -rollIn * config.acroRollRate * DEG2RAD;
     const yRate = -yawIn * yawRateRad;
     const dqPitch = quatFromAxisAngle(1, 0, 0, pRate * dt);
@@ -373,7 +459,7 @@ function _stepMulticopter(state, config, pitchIn, rollIn, yawIn, dt, windVec) {
 
     const up = rotateVecByQuat(0, 1, 0, state.quaternion);
     const thrustAccel = state.throttle * config.maxThrustRatio * GRAVITY;
-    const drag = 0.55;
+    const drag = state.airbrake ? 2.4 : 0.36;
     state.velocity.x += (up.x * thrustAccel - (state.velocity.x - windVec.x) * drag) * dt;
     state.velocity.y += (up.y * thrustAccel - GRAVITY - state.velocity.y * drag) * dt;
     state.velocity.z += (up.z * thrustAccel - (state.velocity.z - windVec.z) * drag) * dt;
@@ -391,7 +477,7 @@ function _stepMulticopter(state, config, pitchIn, rollIn, yawIn, dt, windVec) {
   state.afterburnerActive = false;
 }
 
-function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVec) {
+function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVec, groundElev = 0) {
   const altMSL = Math.max(0, state.position.y);
   const rho = 1.225 * Math.exp(-altMSL / 8500);
   const airVx = state.velocity.x - windVec.x;
@@ -409,6 +495,10 @@ function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVe
   const flapDeg = config.flapSteps ? config.flapSteps[state.flapsIndex] || 0 : 0;
   const flapFactor = flapDeg / 35;
 
+  // Ground effect cushion within 18m AGL (more lift, less induced drag on takeoff & flare)
+  const aglGround = Math.max(0, state.position.y - (config.gearHeight || 2.0) - groundElev);
+  const ge = aglGround < 18 ? Math.pow(1 - aglGround / 18, 1.5) : 0;
+
   // Lift coefficient with realistic stall curve past critical AoA
   const critAlpha = (16.5 + flapFactor * 2.5) * DEG2RAD;
   let cl = config.cl0 + flapFactor * 0.45 + config.clAlpha * alphaRad;
@@ -419,6 +509,7 @@ function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVe
     stalling = true;
   }
   cl = clamp(cl, -config.clMax, config.clMax + flapFactor * 0.42);
+  cl *= 1 + 0.24 * ge;
 
   if (!state.onGround && airSpeed * MS_TO_KTS < config.stallKts * (1 - flapFactor * 0.16)) {
     stalling = true;
@@ -430,7 +521,7 @@ function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVe
   const gearDrag = config.retractableGear ? state.gearDeploy * 0.018 : 0;
   const cd =
     config.cd0 +
-    kInd * cl * cl +
+    kInd * cl * cl * (1 - 0.22 * ge) +
     flapFactor * 0.045 +
     gearDrag +
     (state.airbrake ? 0.095 : 0);
@@ -446,10 +537,10 @@ function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVe
   const altLapse = Math.max(0.32, Math.pow(rho / 1.225, config.hasAfterburner ? 0.58 : 0.72));
   const thrustMag = config.maxThrustN * state.throttle * thrustMult * altLapse;
 
-  // Forces in body frame (forward = -Z, lift = +Y)
+  // Forces in body frame (wind-to-body projection: forward = -Z, lift perp to relative wind)
   const fxBody = -bodyV.x * qDyn * wingArea * 0.015;
-  const fyBody = liftMag * Math.cos(alphaRad);
-  const fzBody = -thrustMag + dragMag;
+  const fyBody = liftMag * Math.cos(alphaRad) + dragMag * Math.sin(alphaRad);
+  const fzBody = -thrustMag + dragMag * Math.cos(alphaRad) - liftMag * Math.sin(alphaRad);
 
   // Transform aerodynamic + thrust force back to world ENU
   const fWorld = rotateVecByQuat(fxBody, fyBody, fzBody, state.quaternion);
@@ -482,27 +573,56 @@ function _stepFixedWing(state, config, pitchIn, rollIn, yawIn, boost, dt, windVe
     state.velocity.z *= k;
   }
 
-  // Control authority scales smoothly with airspeed
-  const auth = state.onGround
-    ? clamp(airSpeed / 26, 0.08, 1.0)
-    : clamp(airSpeed / (config.stallKts / MS_TO_KTS * 0.9), 0.25, 1.0);
-
   const cur = getEulerFromQuat(state.quaternion);
-  const bankTurnRateRad = -Math.sin(cur.rollDeg * DEG2RAD) * (GRAVITY / Math.max(22, airSpeed)) * 0.92;
+  let pRate = 0;
+  let rRate = 0;
+  let yRate = 0;
+  let bankTurnRateRad = 0;
+  let dampRoll = 0;
+  let dampPitch = 0;
 
-  const pRate = (-pitchIn * config.pitchRate * DEG2RAD * auth) + (stalling && !state.onGround ? -0.32 : 0);
-  const rRate = -rollIn * config.rollRate * DEG2RAD * auth;
-  const yRate = -yawIn * config.yawRate * DEG2RAD * auth;
+  if (state.onGround) {
+    // Ground roll: speed-gated pitch rotation, assisted liftoff & nosewheel steering
+    const spdKts = airSpeed * MS_TO_KTS;
+    const rotAuth = clamp((spdKts - config.stallKts * 0.60) / Math.max(12, config.stallKts * 0.35), 0.05, 1.0);
+    pRate = -pitchIn * config.pitchRate * DEG2RAD * rotAuth;
+    if (state.flightAssist && state.throttle > 0.75 && spdKts > config.stallKts * 1.10 && pitchIn <= 0.05 && cur.pitchDeg < 10.5) {
+      pRate += 0.18;
+    }
+    rRate = 0;
+    const steerSpeedScale = clamp(airSpeed / 12, 0, 1);
+    yRate = -(yawIn + rollIn * 0.75) * (36 * DEG2RAD) * steerSpeedScale;
+    bankTurnRateRad = 0;
+  } else {
+    // Airborne control authority scales smoothly with airspeed
+    const auth = clamp(airSpeed / ((config.stallKts / MS_TO_KTS) * 0.9), 0.25, 1.0);
+    bankTurnRateRad = -Math.sin(cur.rollDeg * DEG2RAD) * (GRAVITY / Math.max(22, airSpeed)) * 0.92;
+    pRate = (-pitchIn * config.pitchRate * DEG2RAD * auth) + (stalling ? -0.32 : 0);
+    if (state.flightAssist && pRate > 0) {
+      if (aglGround < 55 && cur.pitchDeg > 13.5) {
+        pRate *= Math.max(0, (17.5 - cur.pitchDeg) / 4.0);
+      }
+      const alphaRatio = alphaRad / critAlpha;
+      if (alphaRatio > 0.80) {
+        pRate *= Math.max(0, (0.96 - alphaRatio) / 0.16);
+      }
+    }
+    rRate = -rollIn * config.rollRate * DEG2RAD * auth;
+    yRate = -yawIn * config.yawRate * DEG2RAD * auth;
 
-  // User-friendly auto-level damping when sticks are centered
-  const dampRoll =
-    Math.abs(rollIn) < 0.04 && (state.flightAssist || config.id !== 'fighter')
-      ? cur.rollDeg * DEG2RAD * (state.flightAssist ? 0.55 : 0.35)
-      : 0;
-  const dampPitch =
-    !state.onGround && !stalling && !state.autopilot && state.flightAssist && Math.abs(pitchIn) < 0.04
-      ? -cur.pitchDeg * DEG2RAD * 0.14
-      : 0;
+    // User-friendly auto-level damping when sticks are centered
+    dampRoll =
+      Math.abs(rollIn) < 0.04 && (state.flightAssist || config.id !== 'fighter')
+        ? cur.rollDeg * DEG2RAD * (state.flightAssist ? 0.55 : 0.35)
+        : 0;
+    if (!stalling && !state.autopilot && state.flightAssist && Math.abs(pitchIn) < 0.04) {
+      if (aglGround < 65 && state.throttle > 0.78 && airSpeed * MS_TO_KTS > config.stallKts * 0.95) {
+        dampPitch = (10.0 - cur.pitchDeg) * DEG2RAD * 0.55;
+      } else {
+        dampPitch = -cur.pitchDeg * DEG2RAD * 0.14;
+      }
+    }
+  }
 
   const dqPitch = quatFromAxisAngle(1, 0, 0, (pRate + dampPitch) * dt);
   const dqRoll = quatFromAxisAngle(0, 0, 1, (rRate + dampRoll) * dt);

@@ -121,7 +121,7 @@ export class TouchControls {
 
     // Mode 2 Left Stick (Drone: vertical throttle, horizontal yaw)
     const maxR = 46;
-    const applyCubic = (v) => v * v * v * 0.55 + v * 0.45;
+    const applyCubic = (v) => v * v * v * 0.22 + v * 0.78;
 
     this.leftStick.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -268,6 +268,12 @@ export class TouchControls {
     this.throttleRail.classList.toggle('hidden', isDrone);
     this.yawRocker.classList.toggle('hidden', isDrone);
     this.leftStick.classList.toggle('hidden', !isDrone);
+    const rightCaption = this.rightZone.querySelector('.stick-caption');
+    const leftCaption = this.leftStick.querySelector('.stick-caption');
+    if (leftCaption) leftCaption.textContent = isDrone ? 'ALT / YAW' : 'THR / YAW';
+    if (rightCaption) {
+      rightCaption.textContent = isDrone && state.droneHoverMode ? 'FWD / STRAFE' : 'PITCH / ROLL';
+    }
 
     if (config.hasSpray) {
       this.primaryLabel = 'SPRAY';

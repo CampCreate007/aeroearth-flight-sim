@@ -1,0 +1,68 @@
+{
+  "grand-canyon": {
+    "callsign": "Grand Canyon TWR",
+    "freq": "119.00",
+    "brief": "Adhere strictly to Special Flight Rules Area corridors and minimum flight altitudes.",
+    "tip": "Watch for severe downdrafts near canyon rims."
+  },
+  "iowa-farmlands": {
+    "callsign": "Des Moines APP",
+    "freq": "125.70",
+    "brief": "Expect low-level wind shear and unmarked crop duster traffic over flat terrain.",
+    "tip": "Monitor CTAF frequencies for unseen agricultural traffic."
+  },
+  "swiss-alps": {
+    "callsign": "Sion Information",
+    "freq": "126.82",
+    "brief": "Extreme terrain and rapidly shifting alpine weather require strict visual reference.",
+    "tip": "Always maintain an escape route down valleys."
+  },
+  "sf-bay": {
+    "callsign": "NorCal APP",
+    "freq": "135.65",
+    "brief": "Navigate complex Bravo airspace corridors while maintaining vigil over dense Bay traffic.",
+    "tip": "Stay clear of active Class B boundaries."
+  },
+  "yosemite": {
+    "callsign": "Fresno APP",
+    "freq": "119.60",
+    "brief": "High density altitude and turbulent canyon winds create severe mountain flying hazards.",
+    "tip": "Maintain at least two thousand feet above terrain."
+  },
+  "mount-fuji": {
+    "callsign": "Tokyo APP",
+    "freq": "119.10",
+    "brief": "Severe lee-wave turbulence and rotor clouds are common around the volcanic summit.",
+    "tip": "Avoid flying directly downwind of the peak."
+  },
+  "denver-front-range": {
+    "callsign": "Denver APP",
+    "freq": "128.25",
+    "brief": "Anticipate strong mountain waves and severe turbulence descending off the Continental Divide.",
+    "tip": "Expect sudden airspeed fluctuations on descent."
+  },
+  "ksfo": {
+    "callsign": "SFO Tower",
+    "freq": "120.50",
+    "brief": "Closely spaced parallel visual approaches in use; maintain precise lateral runway alignment.",
+    "tip": "Monitor wake turbulence behind heavy departures."
+  },
+  "kase": {
+    "callsign": "Aspen Tower",
+    "freq": "118.85",
+    "brief": "Steep approach angle requires aggressive descent planning and strictly visual go-around vigilance.",
+    "tip": "No missed approach procedure for runway 33."
+  },
+  "kjfk": {
+    "callsign": "JFK Tower",
+    "freq": "119.10",
+    "brief": "Execute the Canarsie visual approach carefully, tracking lead-in lighting to short final.",
+    "tip": "Bank smoothly onto final over Canarsie."
+  },
+  "manhattan": {
+    "callsign": "New York TWR",
+    "freq": "123.07",
+    "brief": "Comply strictly with Hudson River Special Flight Rules Area speed and altitude limits.",
+    "tip": "Turn on all exterior lights continuously."
+  }
+}

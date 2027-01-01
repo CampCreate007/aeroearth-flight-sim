@@ -1,4 +1,4 @@
-# AeroEarth Flight Simulator — Project Memory (v2.2)
+# AeroEarth Flight Simulator — Project Memory (v3.5)
 
 This file is the canonical persistent memory for continuing development remotely from any computer or phone session.
 
@@ -23,6 +23,32 @@ This file is the canonical persistent memory for continuing development remotely
 - **Topo Map (X before Y)**: `https://tile.opentopomap.org/{z}/{x}/{y}.png`
 - **OSM 3D Buildings, Runways & Trees**: OpenFreeMap Planet Vector Tiles (`https://tiles.openfreemap.org/planet`, MVT Z14 decoded via `@mapbox/vector-tile@^3.0.0` + `pbf@^5.2.1`)
 - **Place Search**: `https://nominatim.openstreetmap.org/search?q={query}&format=json&limit=5`
+
+## v3.5 Highlights (AI Studio Hybrid Pipeline, Runway Overhaul & v3.0 Realism)
+- **Hybrid AI Studio Media Pipeline (`public/ai-assets/`, `204.9 KB` total / `209,836` bytes — zero secrets in repo)**:
+  - Generator script: `scripts/generate-ai-assets.py` (reads `GEMINI_API_KEY` from env only, caches outputs, and dynamically writes `src/data/aiManifest.json` so Paid Tier upgrades automatically enable Lyria MP3 tracks).
+  - **Live Google AI Studio Free Tier assets:**
+    - `gemini-3.8-flash-lite-tts` → 4 VHF-filtered mono 24 kbps MP3 ATC callouts (`59.4 KB` total: `atc-takeoff.mp3`, `atc-approach.mp3`, `atc-touchdown.mp3`, `atc-fpv.mp3`).
+    - `gemini-3.8-flash` → `src/data/aiBriefings.json` (`2.6 KB`, pilot briefings `{ callsign, freq, brief, tip }` for all 11 preset locations shown in the Hangar AI briefing bar).
+  - **Compressed WebP Textures & Hangar Showcase Cards (`145.5 KB` total, generated via built-in image generation because Free Tier returned HTTP 429 `limit: 0` for Nano Banana & Lyria API endpoints):**
+    - `public/ai-assets/tex/`: `facade-glass.webp` (`25.4 KB`, `512×512`), `runway-asphalt.webp` (`17.9 KB`, `256×1024`), `cliff-rock.webp` (`47.8 KB`, `512×512`), `cloud-puff.webp` (`6.9 KB`, `256×256` RGBA).
+    - `public/ai-assets/cards/`: 5 `320×180` Hangar thumbnails (`drone`, `cropduster`, `bushplane`, `fighter`, `airliner`, `47.5 KB` total).
+  - **Adaptive Soundtrack (`src/audio/SoundEngine.js`)**: Zero-KB WebAudio adaptive synth soundtrack (D-maj9 scenic pads for airliner/cropduster/bushplane, 120 BPM A-minor adrenaline pulse/arp for drone/fighter), music ducking during VHF ATC playback, Env drawer `Music: On/Off` toggle (recursion bug fixed & regression-tested), and automatic Lyria MP3 drop-in when `aiManifest.json` sets `hasMusicMp3: true`.
+  - **Async Loading & Procedural Fallbacks**: `OsmWorldManager._loadAiTextures()`, `Atmosphere._loadAiCloudTexture()`, and `TerrainManager._loadAiCliffTexture()` (`aeroearth-terrain-v35` shader with fallback 1×1 white `DataTexture` and proper `.dispose()` cleanup).
+- **Runway Takeoff & Landing Overhaul**:
+  - Fixed critical wind-to-body projection bug in `src/physics/FlightPhysics.js` (`fyBody = lift*cos(a) + drag*sin(a)`, `fzBody = -thrust + drag*cos(a) - lift*sin(a)`) that previously applied fake backward braking equal to 21.6% of weight during rotation.
+  - Added ground effect cushion (`<18m AGL`), nosewheel steering (`yawIn + rollIn * 0.75`), speed-gated rotation & assisted liftoff (`10.5°`), low-alt stall/pitch-up protection (`<55m AGL`), Auto-Gear Assist on final (`<105m AGL`), forgiving runway touchdown (`maxSafeImpact: 17.5`) + idle auto-brake, runway deck elevation sampling (`_sampleRunwayDeckElev`), curated runway corridor building exclusion (`isInsideRunwayCorridor`), continuous DEM snap guard (`src/main.js`), and grounded runway HUD prompts (`src/ui/HudCanvas.js`).
+  - Boosted `airliner` (`maxThrustN: 290000`, `cl0: 0.28`) and tuned `fighter` flaps/lift (`flapSteps: [0, 15, 30]`, `cl0: 0.18`, `clAlpha: 4.2`, `clMax: 1.65`) in `src/aircraft/aircraftConfigs.js`.
+- **v3.0 Drone, Terrain, Cockpits & Exterior Realism**:
+  - High-speed forward-flying FPV quadcopter (`AeroQuad X4`, 100–118 KTS, heading-stabilized chase cam, 22° uptilted FPV cam, building bounce-slide + rooftop landings, anodized O3 lens cage, torus prop guards).
+  - Photorealistic `Z=15/16` terrain tiles with bilinear DEM sub-tiles (`extractDemSubTile`) and rock-strata normal-mapped shader (`aeroearth-terrain-v35`).
+  - 5 bespoke research-driven 3D cockpits (`drone`, `fighter`, `airliner`, `cropduster`, `bushplane`) with fixed Drone FPV OSD text spacing.
+  - Clearcoat/physical glass exterior upgrades (`AircraftModels.js`), bent chrome PT6A exhaust stacks, lofted stealth intakes/spine + live 2D vectoring `tvcPaddles`, 32-seg airliner fuselage & 6-pane mullion windshield.
+- **UI/Stacking Fix (`src/styles/main.css`)**: Removed `position: fixed; inset: 0; z-index: 20` from `.ui-layer` so `.modal-backdrop` (`z-index: 60`) renders cleanly above `.hud-canvas` (`z-index: 10`) and `.minimap-widget` (`z-index: 22`) on iPhone Safari `390×844` and desktop; bumped `.toast` to `z-index: 70`.
+- **Verified (v3.5)**:
+  - `28/28` Vitest tests passed (projection, 6-DOF flight + KSFO/KASE manual & assisted takeoffs + smooth landings across all 4 fixed-wing aircraft, OSM corridor/building collision, 5 cockpits, airfoil proportions, AI briefings covering all 11 presets, and SoundEngine music toggle recursion regression).
+  - Production bundles: `dist/assets/index-DMD6pjr6.js` (`838.34 kB`), `dist/assets/index-B2tC8PKh.css` (`13.97 kB`), `dist-single/index.html` (`853.74 kB`), `dist/ai-assets/` (`204.9 KB`).
+  - Browser QA verified Desktop Hangar thumbnails + AI briefing bar, iPhone `390×844` Hangar occlusion (clean, zero overlap), KSFO & KASE runway ready/roll states, Grand Canyon `aeroearth-terrain-v35` cliff shader (`0` WebGL errors), SF Bay flight (`0` console errors), and `Music: On` ↔ `Music: Off` toggle (`0` console errors). Note: full runway liftoff roll and Manhattan FPV screenshots hit software WebGL timeouts (~1–2 FPS) in the headless sandbox; `.mp3` returned `HTTP/1.1 200 OK` locally via `curl` (headless proxy blocked `.mp3` with `403`).
 
 ## v2.2 Highlights (Realistic Wing & Silhouette Overhaul)
 - **`src/aircraft/AircraftModels.js`**:

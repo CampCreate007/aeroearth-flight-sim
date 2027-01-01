@@ -183,10 +183,19 @@ class AeroEarthApp {
         this.sound.unlock();
         this.launched = true;
         this.loadAircraftAndLocation(aircraftId, loc, false, spawnOnRunway);
+        this.sound.setMusicForAircraft(aircraftId);
+        this.sound.startMusic();
         this.paused = false;
         this.touch.setVisible(this.touchVisible);
         this.ui.updateControlsCard(this.currentConfig, this.isMobile);
-        this.ui.showToast(`${this.currentConfig.name} · ${loc.name}`);
+        const brief = this.ui.getBriefingForLocation?.(loc.id);
+        this.ui.showToast(
+          brief
+            ? `${brief.callsign} (${brief.freq}) · ${brief.brief}`
+            : `${this.currentConfig.name} · ${loc.name}`
+        );
+        if (spawnOnRunway) this.sound.playAtc('takeoff');
+        else if (this.currentConfig.type === 'multicopter') this.sound.playAtc('fpv');
       },
       onTeleport: (loc) => {
         this.teleportTo(loc);
@@ -260,6 +269,11 @@ class AeroEarthApp {
       onReset: () => this.resetAircraft(),
       onRecover: () => this.recoverInAir(),
       onToggleMute: () => this.sound.toggleMute(),
+      onToggleMusic: () => {
+        const on = this.sound.toggleMusic();
+        this.ui.showToast(on ? 'Music: On' : 'Music: Off');
+        return on;
+      },
       onPauseChange: (isPaused) => {
         this.paused = isPaused;
         this.touch.setVisible(this.touchVisible && !isPaused && !this.replay.active);
@@ -330,6 +344,7 @@ class AeroEarthApp {
     this.currentLocation = location;
     this.startOnRunway = forceRunway ?? Boolean(location.onRunway);
     this.sound.setAircraft(aircraftId);
+    this.sound.setMusicForAircraft(aircraftId);
     this.replay.exitReplay();
     this.replay.clear();
     this.ui?.hideReplayBar();
@@ -365,9 +380,16 @@ class AeroEarthApp {
     }
 
     const gearH = this.currentConfig.gearHeight || 2.0;
+    const isDrone = this.currentConfig.type === 'multicopter';
+    const targetSpawnAGL = isDrone
+      ? Math.min(location.spawnAltAGL || 85, 95)
+      : (location.spawnAltAGL || 420);
     const spawnAlt = this.startOnRunway
-      ? safeDefaultElev + 0.75 + gearH
-      : safeDefaultElev + (location.spawnAltAGL || 420);
+      ? safeDefaultElev + 0.85 + gearH
+      : safeDefaultElev + targetSpawnAGL;
+
+    this.input?.clearTouchThrottle();
+    this.runwaySpawnGraceUntil = this.startOnRunway ? performance.now() + 3500 : 0;
 
     this.state = createFlightState(
       this.currentConfig,
@@ -377,7 +399,7 @@ class AeroEarthApp {
     );
     this.state.flightAssist = this.flightAssist;
 
-    this.terrain.update(new THREE.Vector3(0, spawnAlt, 0), location.lat, location.lon, this.startOnRunway ? 10 : (location.spawnAltAGL || 420), performance.now());
+    this.terrain.update(new THREE.Vector3(0, spawnAlt, 0), location.lat, location.lon, this.startOnRunway ? 10 : targetSpawnAGL, performance.now());
     this.touch.configureForAircraft(this.currentConfig, this.state);
     this.ui?.updateControlsCard(this.currentConfig, this.isMobile);
     this.paused = keepPaused;
@@ -562,6 +584,10 @@ class AeroEarthApp {
       this._tmpVec.set(off[0], off[1], off[2]).applyQuaternion(q);
       this.camera.position.set(p.x + this._tmpVec.x, p.y + this._tmpVec.y, p.z + this._tmpVec.z);
       this.camera.quaternion.copy(q);
+      if (this.currentConfig.type === 'multicopter') {
+        this._camTiltQuat = this._camTiltQuat || new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (22 * Math.PI) / 180);
+        this.camera.quaternion.multiply(this._camTiltQuat);
+      }
       this.aircraftModel.visible = false;
       this.cockpit.setVisible(true);
     } else if (mode === 'FPV') {
@@ -569,6 +595,10 @@ class AeroEarthApp {
       this._tmpVec.set(off[0], off[1], off[2]).applyQuaternion(q);
       this.camera.position.set(p.x + this._tmpVec.x, p.y + this._tmpVec.y, p.z + this._tmpVec.z);
       this.camera.quaternion.copy(q);
+      if (this.currentConfig.type === 'multicopter') {
+        this._camTiltQuat = this._camTiltQuat || new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (22 * Math.PI) / 180);
+        this.camera.quaternion.multiply(this._camTiltQuat);
+      }
       this.aircraftModel.visible = false;
       this.cockpit.setVisible(false);
     } else if (mode === 'Orbit') {
@@ -584,28 +614,45 @@ class AeroEarthApp {
       );
       this.camera.lookAt(p.x, p.y, p.z);
     } else {
-      // Smooth spring-damped Chase Camera
+      // Smooth spring-damped Chase Camera (heading-stabilized for high-speed tilted FPV drones)
       this.aircraftModel.visible = true;
       this.cockpit.setVisible(false);
       const back = this.currentConfig.cameraDist;
       const up = this.currentConfig.cameraHeight;
-      this._tmpVec.set(0, up, back).applyQuaternion(q);
-      this._camTargetPos.set(p.x + this._tmpVec.x, p.y + this._tmpVec.y, p.z + this._tmpVec.z);
+      if (this.currentConfig.type === 'multicopter') {
+        const hdgRad = (this.state.headingDeg * Math.PI) / 180;
+        const fwdX = Math.sin(hdgRad);
+        const fwdZ = -Math.cos(hdgRad);
+        const pitchLag = Math.max(-1.2, Math.min(1.2, -(this.state.pitchDeg || 0) * 0.015));
+        this._camTargetPos.set(p.x - fwdX * back, p.y + up + pitchLag, p.z - fwdZ * back);
+        const ll = this.origin.localToLatLon(this._camTargetPos.x, this._camTargetPos.z);
+        const camGround = this.terrain.getElevationAt(ll.lat, ll.lon);
+        if (camGround.loaded && this._camTargetPos.y < camGround.elevation + 2.0) {
+          this._camTargetPos.y = camGround.elevation + 2.0;
+        }
+        this.camera.position.lerp(this._camTargetPos, Math.min(1, dt * 8.5));
+        this.camera.up.set(0, 1, 0);
+        this._camLookPos.set(p.x + fwdX * 8, p.y + 0.35, p.z + fwdZ * 8);
+        this.camera.lookAt(this._camLookPos);
+      } else {
+        this._tmpVec.set(0, up, back).applyQuaternion(q);
+        this._camTargetPos.set(p.x + this._tmpVec.x, p.y + this._tmpVec.y, p.z + this._tmpVec.z);
 
-      const ll = this.origin.localToLatLon(this._camTargetPos.x, this._camTargetPos.z);
-      const camGround = this.terrain.getElevationAt(ll.lat, ll.lon);
-      if (camGround.loaded && this._camTargetPos.y < camGround.elevation + 3.5) {
-        this._camTargetPos.y = camGround.elevation + 3.5;
+        const ll = this.origin.localToLatLon(this._camTargetPos.x, this._camTargetPos.z);
+        const camGround = this.terrain.getElevationAt(ll.lat, ll.lon);
+        if (camGround.loaded && this._camTargetPos.y < camGround.elevation + 3.5) {
+          this._camTargetPos.y = camGround.elevation + 3.5;
+        }
+
+        this.camera.position.lerp(this._camTargetPos, Math.min(1, dt * 7.5));
+        this.camera.up.set(0, 1, 0);
+        this._camLookPos.set(0, 0.8, -14).applyQuaternion(q).add(new THREE.Vector3(p.x, p.y, p.z));
+        this.camera.lookAt(this._camLookPos);
       }
-
-      this.camera.position.lerp(this._camTargetPos, Math.min(1, dt * 7.5));
-      this.camera.up.set(0, 1, 0);
-      this._camLookPos.set(0, 0.8, -14).applyQuaternion(q).add(new THREE.Vector3(p.x, p.y, p.z));
-      this.camera.lookAt(this._camLookPos);
     }
 
-    const baseFov = mode === 'FPV' ? 76 : mode === 'Cockpit' ? 68 : 62;
-    const speedBoost = this.currentConfig.hasAfterburner ? Math.min(18, this.state.mach * 12) : Math.min(8, this.state.airspeedKts / 35);
+    const baseFov = mode === 'FPV' ? (this.currentConfig.type === 'multicopter' ? 92 : 76) : mode === 'Cockpit' ? (this.currentConfig.type === 'multicopter' ? 86 : 68) : 62;
+    const speedBoost = this.currentConfig.hasAfterburner ? Math.min(18, this.state.mach * 12) : this.currentConfig.type === 'multicopter' ? Math.min(14, this.state.airspeedKts / 9) : Math.min(8, this.state.airspeedKts / 35);
     const targetFov = baseFov + speedBoost;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 4);
@@ -650,9 +697,21 @@ class AeroEarthApp {
     const rwyInfo = this.osm.getRunwayInfoAt(this.state.position.x, this.state.position.z);
     const effectiveGround = rwyInfo.onRunway ? rwyInfo.elevation : groundInfo.elevation;
 
-    // Once real DEM loads or refines after teleport, snap or protect clearance
-    if (groundInfo.loaded && (this.pendingSnapToGround || now < this.snapDeadline)) {
-      const gearH = this.currentConfig.gearHeight || 2.0;
+    const gearH = this.currentConfig.gearHeight || 2.0;
+
+    // Continuous guard so streaming DEM refinements never drop or crash a plane parked/rolling on a runway
+    if (
+      (this.startOnRunway && now < (this.runwaySpawnGraceUntil || 0) && this.state.airspeedKts < 25 && (this.currentConfig.type === 'fixed-wing' || this.state.throttle <= 0.54)) ||
+      (this.state.onGround && rwyInfo.onRunway && Math.abs(this.state.position.y - (effectiveGround + gearH)) > 0.6 && (this.currentConfig.type === 'fixed-wing' || this.state.throttle <= 0.54))
+    ) {
+      this.state.position.y = effectiveGround + gearH;
+      this.state.velocity.y = 0;
+      this.state.altitudeMSL = this.state.position.y;
+      this.state.altitudeAGL = 0;
+      this.state.onGround = true;
+      this.state.crashed = false;
+      this.pendingSnapToGround = false;
+    } else if (groundInfo.loaded && (this.pendingSnapToGround || now < this.snapDeadline)) {
       if (this.startOnRunway) {
         const desiredY = effectiveGround + gearH;
         if (this.pendingSnapToGround || this.state.position.y < desiredY) {
@@ -662,14 +721,15 @@ class AeroEarthApp {
           this.pendingSnapToGround = false;
         }
       } else {
-        const targetAGL = this.currentLocation.spawnAltAGL || 420;
+        const rawAGL = this.currentLocation.spawnAltAGL || 420;
+        const targetAGL = this.currentConfig.type === 'multicopter' ? Math.min(rawAGL, 95) : rawAGL;
         if (this.pendingSnapToGround) {
           const desiredY = groundInfo.elevation + targetAGL;
           this.state.position.y = desiredY;
           this.state.altitudeMSL = desiredY;
           this.state.altitudeAGL = targetAGL;
           this.pendingSnapToGround = false;
-        } else if (this.state.position.y < groundInfo.elevation + 65) {
+        } else if (this.state.position.y < groundInfo.elevation + (this.currentConfig.type === 'multicopter' ? 25 : 65)) {
           const bumpedY = groundInfo.elevation + Math.min(targetAGL, 140);
           this.state.position.y = bumpedY;
           this.state.altitudeMSL = bumpedY;
@@ -689,6 +749,16 @@ class AeroEarthApp {
 
     if (!this.paused) {
       inputState = this.input.poll(this.currentConfig.type);
+      const radius = this.currentConfig.type === 'multicopter' ? 1.6 : 5.0;
+      const obstacleHit = this.osm.checkBuildingCollision?.(
+        this.state.position.x,
+        this.state.position.y,
+        this.state.position.z,
+        radius,
+        this.currentConfig.gearHeight || 2.0
+      ) || null;
+      const wasOnGround = this.state.onGround;
+      const wasGearDown = this.state.gearDown;
       stepFlightPhysics(
         this.state,
         this.currentConfig,
@@ -696,8 +766,18 @@ class AeroEarthApp {
         dt,
         effectiveGround,
         totalWind,
-        { sensitivity: this.sensitivity, onRunway: rwyInfo.onRunway }
+        { sensitivity: this.sensitivity, onRunway: rwyInfo.onRunway, obstacleHit }
       );
+      if (!wasGearDown && this.state.gearDown && this.state.autoGearDeployed) {
+        this.state.autoGearDeployed = false;
+        this.sound.playGearMotor(true);
+        this.sound.playAtc('approach');
+        this.ui.showToast('Landing Gear Auto-Deployed');
+      }
+      if (!wasOnGround && this.state.onGround && !this.state.crashed && this.currentConfig.type === 'fixed-wing' && now > (this.runwaySpawnGraceUntil || 0)) {
+        this.sound.playAtc('touchdown');
+        this.ui.showToast(`Touchdown! (-${this.state.lastTouchdownFpm} FPM) — Idle or hold B to stop`);
+      }
       if (!this.isMobile && this.touchVisible && this.touch.throttlePtr == null) {
         this.touch.setThrottleVisual(this.state.throttle);
       }
@@ -747,7 +827,8 @@ class AeroEarthApp {
 
     this.hud.render(this.state, this.currentConfig, this.challenge.getStatus(), {
       isCockpit: CAMERA_MODES[this.camModeIdx] === 'Cockpit',
-      isReplay: false
+      isReplay: false,
+      invertPitch: this.input.invertPitch
     });
     if (!this.worldMap.visible) {
       this.minimap.update(curLL.lat, curLL.lon, this.state.headingDeg, now);

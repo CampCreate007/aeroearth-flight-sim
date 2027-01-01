@@ -56,7 +56,12 @@ export function buildTerrainGeometry(elevData, width, depth, segments, skirtDept
       const x = (u - 0.5) * width;
 
       const elev = sampleElevBilinear(elevData, px, py);
-      const y = Math.max(-2.5, elev);
+      // Sink sea-level / tidal flats below y=0 ocean plane to eliminate coastal Z-fighting
+      const y = elev <= 0.15
+        ? -8.0
+        : elev < 1.5
+          ? -8.0 + ((elev - 0.15) / 1.35) * 9.5
+          : elev;
 
       const idx = row * side + col;
       positions[idx * 3] = x;
@@ -191,14 +196,10 @@ export function buildTerrainGeometry(elevData, width, depth, segments, skirtDept
   return geo;
 }
 
-function createTerrainBumpTexture() {
+function createTerrainDetailNormalMap() {
+  if (typeof document === 'undefined') return null;
   const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const d = img.data;
+  const heights = new Float32Array(size * size);
   const hash = (x, y) => {
     const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
     return h - Math.floor(h);
@@ -217,38 +218,122 @@ function createTerrainBumpTexture() {
   };
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const n =
-        vnoise((x / size) * 8, (y / size) * 8, 8) * 0.5 +
-        vnoise((x / size) * 16, (y / size) * 16, 16) * 0.3 +
-        vnoise((x / size) * 32, (y / size) * 32, 32) * 0.2;
-      const val = Math.max(0, Math.min(255, Math.round(n * 255)));
+      heights[y * size + x] =
+        vnoise((x / size) * 8, (y / size) * 8, 8) * 0.44 +
+        vnoise((x / size) * 16, (y / size) * 16, 16) * 0.28 +
+        vnoise((x / size) * 32, (y / size) * 32, 32) * 0.18 +
+        vnoise((x / size) * 64, (y / size) * 64, 64) * 0.10;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  const strength = 5.2;
+
+  for (let y = 0; y < size; y++) {
+    const ym = (y + size - 1) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x + size - 1) % size;
+      const xp = (x + 1) % size;
+      const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+      const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+      const len = Math.hypot(-dx, -dy, 1.0);
       const p = (y * size + x) * 4;
-      d[p] = val;
-      d[p + 1] = val;
-      d[p + 2] = val;
+      d[p] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      d[p + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      d[p + 2] = Math.round(((1.0 / len) * 0.5 + 0.5) * 255);
       d[p + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
+  tex.repeat.set(8, 8);
   tex.needsUpdate = true;
   return tex;
 }
 
+function applyTerrainDetailShader(material, cliffUniforms) {
+  material.customProgramCacheKey = () => 'aeroearth-terrain-v35';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uCliffTex = cliffUniforms.uCliffTex;
+    shader.uniforms.uCliffReady = cliffUniforms.uCliffReady;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNormal;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uCliffTex;
+        uniform float uCliffReady;
+        varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNormal;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float twDist = length(vTerrainWorldPos - cameraPosition);
+        float twDetailFade = 1.0 - smoothstep(600.0, 2800.0, twDist);
+        float twSlope = 1.0 - clamp(vTerrainWorldNormal.y, 0.0, 1.0);
+        float twMicro1 = sin(vTerrainWorldPos.x * 0.24 + vTerrainWorldPos.z * 0.17) * cos(vTerrainWorldPos.z * 0.29 - vTerrainWorldPos.x * 0.13);
+        float twMicro2 = sin(vTerrainWorldPos.x * 1.15 - vTerrainWorldPos.z * 0.92) * 0.5;
+        diffuseColor.rgb *= (1.0 + (twMicro1 * 0.035 + twMicro2 * 0.025) * twDetailFade);
+        if (twSlope > 0.20) {
+          float cliffMask = smoothstep(0.20, 0.56, twSlope) * twDetailFade;
+          if (uCliffReady > 0.5) {
+            vec2 rockUv = vec2((vTerrainWorldPos.x + vTerrainWorldPos.z) * 0.006, vTerrainWorldPos.y * 0.011);
+            vec3 rockSample = texture2D(uCliffTex, rockUv).rgb;
+            vec3 rockDetail = mix(vec3(1.0), clamp(rockSample * 1.38, 0.55, 1.28), cliffMask * 0.72);
+            diffuseColor.rgb *= rockDetail;
+          } else {
+            float strata = sin(vTerrainWorldPos.y * 0.22 + twMicro1 * 1.4) * 0.5 + 0.5;
+            float fineStrata = sin(vTerrainWorldPos.y * 0.85 + vTerrainWorldPos.x * 0.03) * 0.5 + 0.5;
+            vec3 rockTint = mix(vec3(0.72, 0.67, 0.62), vec3(0.98, 0.92, 0.84), strata * 0.7 + fineStrata * 0.3);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * rockTint, cliffMask * 0.55);
+          }
+        }`
+      );
+  };
+}
+
 export class TerrainManager {
-  constructor(scene, origin, { isMobile = false, maxAnisotropy = 4 } = {}) {
+  constructor(scene, origin, { isMobile = false, maxAnisotropy = 8 } = {}) {
     this.scene = scene;
     this.origin = origin;
     this.isMobile = isMobile;
     this.maxAnisotropy = maxAnisotropy;
-    this.segments = isMobile ? 32 : 44;
-    this.highSegments = isMobile ? 36 : 64;
-    this.maxCacheSize = isMobile ? 96 : 180;
+    this.segments = isMobile ? 36 : 48;
+    this.highSegments = isMobile ? 44 : 72;
+    this.maxCacheSize = isMobile ? 130 : 240;
     this.imageryStyle = 'satellite';
-    this.bumpTex = createTerrainBumpTexture();
+    this.detailNormalTex = createTerrainDetailNormalMap();
+
+    const fallbackPx = new Uint8Array([255, 255, 255, 255]);
+    this.cliffFallbackTex = new THREE.DataTexture(fallbackPx, 1, 1);
+    this.cliffFallbackTex.needsUpdate = true;
+    this.cliffUniforms = {
+      uCliffTex: { value: this.cliffFallbackTex },
+      uCliffReady: { value: 0.0 }
+    };
+    this._loadAiCliffTexture();
 
     this.group = new THREE.Group();
     this.group.name = 'AeroEarthTerrain';
@@ -260,6 +345,25 @@ export class TerrainManager {
     this.lastUpdateTime = -Infinity;
     this.lastCameraPos = new THREE.Vector3();
     this.readyCount = 0;
+  }
+
+  _loadAiCliffTexture() {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      './ai-assets/tex/cliff-rock.webp',
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 4;
+        this.cliffTex = tex;
+        this.cliffUniforms.uCliffTex.value = tex;
+        this.cliffUniforms.uCliffReady.value = 1.0;
+      },
+      undefined,
+      () => {}
+    );
   }
 
   _tileKey(z, x, y) {
@@ -356,12 +460,14 @@ export class TerrainManager {
       );
       const material = new THREE.MeshStandardMaterial({
         map: texture,
-        bumpMap: this.bumpTex,
-        bumpScale: entry.z >= 13 ? 3.0 : 1.5,
+        normalMap: this.detailNormalTex,
+        normalScale: new THREE.Vector2(entry.z >= 14 ? 0.9 : 0.55, entry.z >= 14 ? 0.9 : 0.55),
         vertexColors: true,
-        roughness: 0.92,
-        metalness: 0.02
+        roughness: 0.90,
+        metalness: 0.02,
+        envMapIntensity: 0.22
       });
+      applyTerrainDetailShader(material, this.cliffUniforms);
 
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(bounds.centerX, 0, bounds.centerZ);
@@ -438,11 +544,22 @@ export class TerrainManager {
   }
 
   _getMaxZoom(aglMeters) {
-    if (this.isMobile) {
-      return aglMeters < 1500 ? 13 : 12;
+    if (this.imageryStyle === 'topo') {
+      return Math.min(15, this.isMobile ? 14 : 15);
     }
-    if (aglMeters < 1200) return 14;
-    if (aglMeters < 4500) return 13;
+    if (this.imageryStyle === 'sentinel') {
+      return 14;
+    }
+    if (this.isMobile) {
+      if (aglMeters < 240) return 15;
+      if (aglMeters < 850) return 14;
+      if (aglMeters < 2800) return 13;
+      return 12;
+    }
+    if (aglMeters < 260) return 16;
+    if (aglMeters < 780) return 15;
+    if (aglMeters < 2100) return 14;
+    if (aglMeters < 5200) return 13;
     return 12;
   }
 
@@ -452,7 +569,7 @@ export class TerrainManager {
       aircraftPos.x - this.lastCameraPos.x,
       aircraftPos.z - this.lastCameraPos.z
     );
-    if (nowMs - this.lastUpdateTime < 180 && distMoved < 120) {
+    if (nowMs - this.lastUpdateTime < 160 && distMoved < 60) {
       return;
     }
     this.lastUpdateTime = nowMs;
@@ -465,16 +582,17 @@ export class TerrainManager {
 
     const maxZoom = this._getMaxZoom(Math.max(0, aglMeters));
     const baseTile = latLonToTile(lat, lon, Z_BASE);
-    const splitFactor = this.isMobile ? 1.45 : 1.75;
+    const splitFactor = this.isMobile ? 1.65 : 2.05;
     const visibleLeaves = [];
 
-    const visit = (z, x, y, priority = 50) => {
-      const entry = this._getOrCreateTile(z, x, y, priority);
+    const visit = (z, x, y) => {
+      const bounds = this.origin.tileBoundsLocal(z, x, y);
+      const dist = Math.hypot(aircraftPos.x - bounds.centerX, aircraftPos.z - bounds.centerZ);
+      // Strict distance-first priority so center high-zoom tiles load before outer Z10 horizon
+      const entry = this._getOrCreateTile(z, x, y, Math.round(dist * 0.05));
       if (!entry) return false;
       entry.lastUsed = this.frameCounter;
 
-      const bounds = this.origin.tileBoundsLocal(entry.z, entry.x, entry.y);
-      const dist = Math.hypot(aircraftPos.x - bounds.centerX, aircraftPos.z - bounds.centerZ);
       const shouldSplit = z < maxZoom && dist < bounds.width * splitFactor;
 
       if (shouldSplit) {
@@ -490,14 +608,14 @@ export class TerrainManager {
           .map(([cz, tx, ty]) => {
             const cb = this.origin.tileBoundsLocal(cz, tx, ty);
             const cDist = Math.hypot(aircraftPos.x - cb.centerX, aircraftPos.z - cb.centerZ);
-            return this._getOrCreateTile(cz, tx, ty, Math.round(cDist * 0.01) + (cz - Z_BASE) * 5);
+            return this._getOrCreateTile(cz, tx, ty, Math.round(cDist * 0.05));
           })
           .filter(Boolean);
 
         const allReady = children.length > 0 && children.every((c) => c.ready);
         if (allReady) {
           for (const child of children) {
-            visit(child.z, child.x, child.y, priority + 5);
+            visit(child.z, child.x, child.y);
           }
           return true;
         }
@@ -522,8 +640,8 @@ export class TerrainManager {
       }
     }
     baseCoords.sort((a, b) => a.ring - b.ring);
-    for (const { dx, dy, ring } of baseCoords) {
-      visit(Z_BASE, baseTile.x + dx, baseTile.y + dy, Math.round(ring * 40));
+    for (const { dx, dy } of baseCoords) {
+      visit(Z_BASE, baseTile.x + dx, baseTile.y + dy);
     }
 
     this.readyCount = visibleLeaves.length;
@@ -554,7 +672,7 @@ export class TerrainManager {
       loaded,
       loading,
       visible: this.readyCount,
-      tileSizeMeters: tileMetersWidth(this.origin.lat, this._getMaxZoom(300))
+      tileSizeMeters: tileMetersWidth(this.origin.lat, this._getMaxZoom(200))
     };
   }
 
@@ -563,7 +681,7 @@ export class TerrainManager {
    * from the highest-zoom loaded tile covering that coordinate.
    */
   getElevationAt(lat, lon) {
-    for (let z = 14; z >= Z_BASE; z--) {
+    for (let z = 16; z >= Z_BASE; z--) {
       const frac = latLonToTileFrac(lat, lon, z);
       const key = this._tileKey(z, frac.tx, frac.ty);
       const entry = this.tiles.get(key);
@@ -587,7 +705,9 @@ export class TerrainManager {
 
   dispose() {
     this.clearAll();
-    this.bumpTex?.dispose();
+    this.detailNormalTex?.dispose();
+    this.cliffTex?.dispose();
+    this.cliffFallbackTex?.dispose();
     this.scene.remove(this.group);
   }
 }

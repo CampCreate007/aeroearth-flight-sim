@@ -145,8 +145,8 @@ export const PRESET_LOCATIONS = [
     region: 'New York, USA · 3D Skyline',
     lat: 40.7061,
     lon: -74.0131,
-    spawnAltAGL: 360,
-    headingDeg: 25,
+    spawnAltAGL: 95,
+    headingDeg: 18,
     recommendedAircraft: 'drone',
     tagline: 'Real-world OSM 3D skyscrapers over Hudson & East River'
   }

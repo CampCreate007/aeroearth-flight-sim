@@ -7,6 +7,44 @@ import {
 } from '../geo/projection.js';
 
 export const ELEV_TILE_SIZE = 256;
+export const MAX_DEM_ZOOM = 15;
+
+/**
+ * Extracts a bilinearly interpolated 256x256 quadrant sub-tile from a parent DEM tile.
+ * Used when imagery zooms past MAX_DEM_ZOOM (e.g., Esri Z=16 over Terrarium Z=15).
+ */
+export function extractDemSubTile(parentElev, subX, subY, dz = 1) {
+  const scale = 1 / Math.pow(2, dz);
+  const xOff = subX * scale * (ELEV_TILE_SIZE - 1);
+  const yOff = subY * scale * (ELEV_TILE_SIZE - 1);
+  const span = scale * (ELEV_TILE_SIZE - 1);
+  const out = new Float32Array(ELEV_TILE_SIZE * ELEV_TILE_SIZE);
+
+  for (let py = 0; py < ELEV_TILE_SIZE; py++) {
+    const sy = Math.min(ELEV_TILE_SIZE - 1, Math.max(0, yOff + (py / (ELEV_TILE_SIZE - 1)) * span));
+    const y0 = Math.floor(sy);
+    const y1 = Math.min(ELEV_TILE_SIZE - 1, y0 + 1);
+    const fy = sy - y0;
+    const row0 = y0 * ELEV_TILE_SIZE;
+    const row1 = y1 * ELEV_TILE_SIZE;
+
+    for (let px = 0; px < ELEV_TILE_SIZE; px++) {
+      const sx = Math.min(ELEV_TILE_SIZE - 1, Math.max(0, xOff + (px / (ELEV_TILE_SIZE - 1)) * span));
+      const x0 = Math.floor(sx);
+      const x1 = Math.min(ELEV_TILE_SIZE - 1, x0 + 1);
+      const fx = sx - x0;
+
+      const h00 = parentElev[row0 + x0];
+      const h10 = parentElev[row0 + x1];
+      const h01 = parentElev[row1 + x0];
+      const h11 = parentElev[row1 + x1];
+      const h0 = h00 + (h10 - h00) * fx;
+      const h1 = h01 + (h11 - h01) * fx;
+      out[py * ELEV_TILE_SIZE + px] = h0 + (h1 - h0) * fy;
+    }
+  }
+  return out;
+}
 
 class RequestQueue {
   constructor(maxConcurrent = 6) {
@@ -140,14 +178,14 @@ function createProceduralTexture(elevData, style) {
 export class TileLoader {
   constructor(isMobile = false) {
     this.isMobile = isMobile;
-    this.elevQueue = new RequestQueue(isMobile ? 6 : 12);
-    this.imgQueue = new RequestQueue(isMobile ? 6 : 12);
+    this.elevQueue = new RequestQueue(isMobile ? 10 : 16);
+    this.imgQueue = new RequestQueue(isMobile ? 10 : 18);
     this.decodeCanvas = document.createElement('canvas');
     this.decodeCanvas.width = ELEV_TILE_SIZE;
     this.decodeCanvas.height = ELEV_TILE_SIZE;
     this.decodeCtx = this.decodeCanvas.getContext('2d', { willReadFrequently: true });
     this.rawElevCache = new Map();
-    this.maxRawElevCache = isMobile ? 120 : 220;
+    this.maxRawElevCache = isMobile ? 160 : 280;
   }
 
   async _decodeBlobToImageData(blob) {
@@ -211,6 +249,20 @@ export class TileLoader {
   }
 
   async loadElevationTile(z, x, y, signal, priority = 100) {
+    // Subsample from MAX_DEM_ZOOM when imagery zooms deeper (prevents 404 fetches at Z=16)
+    if (z > MAX_DEM_ZOOM) {
+      const dz = z - MAX_DEM_ZOOM;
+      const px = x >> dz;
+      const py = y >> dz;
+      const mask = (1 << dz) - 1;
+      const parent = await this.loadElevationTile(MAX_DEM_ZOOM, px, py, signal, priority);
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      return {
+        elev: extractDemSubTile(parent.elev, x & mask, y & mask, dz),
+        synthetic: parent.synthetic
+      };
+    }
+
     const key = `${z}/${x}/${y}`;
     if (this.rawElevCache.has(key)) {
       const cached = this.rawElevCache.get(key);
@@ -296,7 +348,7 @@ export class TileLoader {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = THREE.ClampToEdgeWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.anisotropy = Math.min(4, Math.max(1, maxAnisotropy || 1));
+        tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy || 1));
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.generateMipmaps = true;

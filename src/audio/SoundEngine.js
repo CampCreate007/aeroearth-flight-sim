@@ -1,3 +1,5 @@
+import AI_MANIFEST from '../data/aiManifest.json';
+
 export class SoundEngine {
   constructor() {
     this.ctx = null;
@@ -16,6 +18,11 @@ export class SoundEngine {
     this.sprayGain = null;
     this.abOsc = null;
     this.abGain = null;
+    this.musicEnabled = true;
+    this.musicMode = 'adrenaline';
+    this.musicStarted = false;
+    this._atcSpeaking = false;
+    this._lastPaused = false;
   }
 
   unlock() {
@@ -130,11 +137,230 @@ export class SoundEngine {
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(muted ? 0 : 0.24, this.ctx.currentTime, 0.04);
     }
+    this._syncMusicVolume();
   }
 
   toggleMute() {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  setMusicForAircraft(aircraftId) {
+    const nextMode = aircraftId === 'drone' || aircraftId === 'fighter' ? 'adrenaline' : 'scenic';
+    if (this.musicMode === nextMode) return;
+    this.musicMode = nextMode;
+    this._synthStep = 0;
+    if (this.musicStarted && this.musicEnabled && !this.muted) {
+      this._playMusicTrack(nextMode);
+    }
+  }
+
+  startMusic() {
+    this.musicStarted = true;
+    if (this.musicEnabled && !this.muted) {
+      this._playMusicTrack(this.musicMode || 'adrenaline');
+    }
+  }
+
+  toggleMusic() {
+    this.musicEnabled = !this.musicEnabled;
+    if (this.musicEnabled) {
+      if (this.musicStarted && !this.muted) {
+        this._playMusicTrack(this.musicMode || 'adrenaline');
+      }
+    } else {
+      if (this._activeMusicEl) this._activeMusicEl.pause();
+      this._stopSynthMusic();
+    }
+    return this.musicEnabled;
+  }
+
+  _playMusicTrack(mode) {
+    if (typeof window === 'undefined') return;
+    if (!AI_MANIFEST.hasMusicMp3 || typeof Audio === 'undefined') {
+      this._startSynthMusic();
+      return;
+    }
+    const url = mode === 'adrenaline' ? './ai-assets/audio/theme-adrenaline.mp3' : './ai-assets/audio/theme-scenic.mp3';
+    this._musicEls = this._musicEls || {};
+    if (!this._musicEls[mode]) {
+      const el = new Audio(url);
+      el.loop = true;
+      el.preload = 'none';
+      el.volume = 0;
+      el.addEventListener('error', () => {
+        el.dataset.failed = '1';
+      });
+      this._musicEls[mode] = el;
+    }
+    const nextEl = this._musicEls[mode];
+    if (nextEl.dataset?.failed === '1') {
+      this._startSynthMusic();
+      return;
+    }
+    this._stopSynthMusic();
+    if (this._activeMusicEl && this._activeMusicEl !== nextEl) {
+      try {
+        this._activeMusicEl.pause();
+      } catch {}
+    }
+    this._activeMusicEl = nextEl;
+    this._syncMusicVolume();
+    nextEl.play?.().catch(() => {});
+  }
+
+  _startSynthMusic() {
+    if (!this.initialized || !this.ctx || !this.musicEnabled || this.muted || this._lastPaused) return;
+    if (!this.musicGain) {
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = 0.09;
+      this.musicGain.connect(this.master);
+    }
+    this._syncMusicVolume(false);
+    if (this._synthTimer) return;
+    this._synthStep = this._synthStep || 0;
+    this._stepSynthMusic();
+    this._synthTimer = setInterval(() => this._stepSynthMusic(), 500);
+  }
+
+  _stopSynthMusic() {
+    if (this._synthTimer) {
+      clearInterval(this._synthTimer);
+      this._synthTimer = null;
+    }
+  }
+
+  _stepSynthMusic() {
+    if (!this.initialized || !this.ctx || !this.musicGain || !this.musicEnabled || this.muted || this._lastPaused) return;
+    const t = this.ctx.currentTime;
+    const step = this._synthStep || 0;
+    this._synthStep = step + 1;
+
+    if (this.musicMode === 'adrenaline') {
+      // Sleek 120 BPM A-minor pulse + airy fifth arp
+      const bassNotes = [55, 55, 65.41, 73.42];
+      const arpNotes = [220, 329.63, 440, 392, 261.63, 329.63, 523.25, 392];
+      const bassHz = bassNotes[Math.floor(step / 4) % bassNotes.length];
+      const bOsc = this.ctx.createOscillator();
+      const bFlt = this.ctx.createBiquadFilter();
+      const bGain = this.ctx.createGain();
+      bOsc.type = 'sawtooth';
+      bOsc.frequency.setValueAtTime(bassHz, t);
+      bFlt.type = 'lowpass';
+      bFlt.frequency.setValueAtTime(280, t);
+      bFlt.frequency.exponentialRampToValueAtTime(110, t + 0.42);
+      bGain.gain.setValueAtTime(0.001, t);
+      bGain.gain.linearRampToValueAtTime(0.32, t + 0.03);
+      bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      bOsc.connect(bFlt);
+      bFlt.connect(bGain);
+      bGain.connect(this.musicGain);
+      bOsc.start(t);
+      bOsc.stop(t + 0.48);
+
+      const arpHz = arpNotes[step % arpNotes.length];
+      const aOsc = this.ctx.createOscillator();
+      const aGain = this.ctx.createGain();
+      aOsc.type = 'triangle';
+      aOsc.frequency.setValueAtTime(arpHz, t);
+      aGain.gain.setValueAtTime(0.001, t);
+      aGain.gain.linearRampToValueAtTime(0.11, t + 0.02);
+      aGain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      aOsc.connect(aGain);
+      aGain.connect(this.musicGain);
+      aOsc.start(t);
+      aOsc.stop(t + 0.42);
+    } else if (step % 4 === 0) {
+      // Warm soaring D-maj9 ambient pad chord every 2 seconds
+      const chords = [
+        [146.83, 220.0, 277.18, 329.63],
+        [123.47, 185.0, 220.0, 293.66],
+        [98.0, 146.83, 185.0, 246.94],
+        [110.0, 164.81, 220.0, 277.18]
+      ];
+      const chord = chords[Math.floor(step / 4) % chords.length];
+      for (const hz of chord) {
+        const osc = this.ctx.createOscillator();
+        const flt = this.ctx.createBiquadFilter();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(hz, t);
+        flt.type = 'lowpass';
+        flt.frequency.value = 620;
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.12, t + 0.6);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 2.35);
+        osc.connect(flt);
+        flt.connect(g);
+        g.connect(this.musicGain);
+        osc.start(t);
+        osc.stop(t + 2.45);
+      }
+    }
+  }
+
+  _syncMusicVolume(allowRestart = true) {
+    const ducked = this._atcSpeaking;
+    const pausedOrOff = this.muted || !this.musicEnabled || this._lastPaused;
+    if (this.musicGain && this.ctx) {
+      const sg = pausedOrOff ? 0 : ducked ? 0.035 : 0.095;
+      this.musicGain.gain.setTargetAtTime(sg, this.ctx.currentTime, 0.08);
+      if (pausedOrOff) this._stopSynthMusic();
+      else if (allowRestart && !AI_MANIFEST.hasMusicMp3 && this.musicStarted && !this._synthTimer) {
+        this._startSynthMusic();
+      }
+    }
+    if (!this._activeMusicEl) return;
+    const target = pausedOrOff ? 0 : ducked ? 0.08 : 0.22;
+    try {
+      this._activeMusicEl.volume = target;
+      if (target === 0 && !this._activeMusicEl.paused && (this.muted || !this.musicEnabled)) {
+        this._activeMusicEl.pause();
+      } else if (target > 0 && this._activeMusicEl.paused && this.musicStarted) {
+        this._activeMusicEl.play?.().catch(() => {});
+      }
+    } catch {}
+  }
+
+  playAtc(key) {
+    if (!AI_MANIFEST.hasAtcMp3 || !key || this.muted || typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    const now = Date.now();
+    this._lastAtcMs = this._lastAtcMs || 0;
+    if (now - this._lastAtcMs < 4000) return;
+    this._lastAtcMs = now;
+
+    const url = `./ai-assets/audio/atc-${key}.mp3`;
+    this._atcEls = this._atcEls || {};
+    if (!this._atcEls[key]) {
+      const el = new Audio(url);
+      el.preload = 'none';
+      el.volume = 0.58;
+      el.addEventListener('error', () => {
+        el.dataset.failed = '1';
+      });
+      el.addEventListener('ended', () => {
+        this._atcSpeaking = false;
+        this._syncMusicVolume();
+      });
+      this._atcEls[key] = el;
+    }
+    const el = this._atcEls[key];
+    if (el.dataset?.failed === '1') return;
+    try {
+      el.currentTime = 0;
+      this._atcSpeaking = true;
+      this._syncMusicVolume();
+      const p = el.play?.();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          this._atcSpeaking = false;
+          this._syncMusicVolume();
+        });
+      }
+    } catch {
+      this._atcSpeaking = false;
+      this._syncMusicVolume();
+    }
   }
 
   playChime(freq = 720, duration = 0.22) {
@@ -221,6 +447,10 @@ export class SoundEngine {
   }
 
   update(state, config, paused = false, weatherMode = 'clear') {
+    if (this._lastPaused !== paused) {
+      this._lastPaused = paused;
+      this._syncMusicVolume();
+    }
     if (!this.initialized || !this.ctx) return;
     const t = this.ctx.currentTime;
     if (paused || state.crashed || this.muted) {
@@ -273,6 +503,19 @@ export class SoundEngine {
   }
 
   dispose() {
+    this._stopSynthMusic();
+    if (this._musicEls) {
+      for (const el of Object.values(this._musicEls)) {
+        try { el.pause(); } catch {}
+      }
+      this._musicEls = null;
+    }
+    if (this._atcEls) {
+      for (const el of Object.values(this._atcEls)) {
+        try { el.pause(); } catch {}
+      }
+      this._atcEls = null;
+    }
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

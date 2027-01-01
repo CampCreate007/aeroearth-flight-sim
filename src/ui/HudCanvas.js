@@ -246,6 +246,26 @@ export class HudCanvas {
         ctx.textAlign = 'center';
         ctx.fillText(msg, cx, cy - 50);
       }
+    } else if (state.onGround && config.type === 'fixed-wing' && !uiFlags.isReplay) {
+      let hint = '';
+      if (state.throttle < 0.2 && state.airspeedKts < 12) {
+        hint = 'RUNWAY READY · HOLD SHIFT / THROTTLE TO TAKE OFF';
+      } else if (state.throttle >= 0.45 && state.airspeedKts >= config.stallKts * 0.80) {
+        hint = `ROTATE · ${uiFlags.invertPitch ? 'S / ↓' : 'W / ↑'}`;
+      } else if (state.throttle < 0.15 && state.airspeedKts > 18) {
+        hint = 'ROLLOUT · HOLD B TO BRAKE';
+      }
+      if (hint) {
+        ctx.font = `600 ${compact ? 10.5 : 12}px "JetBrains Mono", ui-monospace, monospace`;
+        const mw = ctx.measureText(hint).width + 26;
+        ctx.fillStyle = 'rgba(10, 24, 34, 0.78)';
+        ctx.fillRect(cx - mw * 0.5, cy - 66, mw, 26);
+        ctx.strokeStyle = '#2ee59d';
+        ctx.strokeRect(cx - mw * 0.5, cy - 66, mw, 26);
+        ctx.fillStyle = '#e8fff6';
+        ctx.textAlign = 'center';
+        ctx.fillText(hint, cx, cy - 53);
+      }
     }
   }
 

@@ -1,6 +1,7 @@
 import { AIRCRAFT_LIST } from '../aircraft/aircraftConfigs.js';
 import { PRESET_LOCATIONS, searchLocations } from '../geo/locations.js';
 import { TIME_PRESETS } from '../world/Atmosphere.js';
+import AI_BRIEFINGS from '../data/aiBriefings.json';
 
 export class OverlayUI {
   constructor(parent, callbacks) {
@@ -234,6 +235,7 @@ export class OverlayUI {
               <button type="submit" class="btn-ghost">Go</button>
             </form>
             <div class="card-list location-list"></div>
+            <div class="ai-brief-bar" data-ai-brief></div>
           </section>
         </div>
 
@@ -247,6 +249,7 @@ export class OverlayUI {
 
     this.aircraftListEl = this.hangar.querySelector('.aircraft-list');
     this.locationListEl = this.hangar.querySelector('.location-list');
+    this.aiBriefEl = this.hangar.querySelector('[data-ai-brief]');
 
     this.hangar.querySelectorAll('[data-spawn]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -257,6 +260,7 @@ export class OverlayUI {
 
     this.renderAircraftCards();
     this.renderLocationCards(PRESET_LOCATIONS);
+    this._updateBriefBar();
 
     this.hangar.querySelector('[data-launch]').addEventListener('click', () => {
       this.hideHangar();
@@ -361,6 +365,7 @@ export class OverlayUI {
         <button type="button" class="btn-ghost btn-sm active" data-toggle="osm">3D Cities: On</button>
         <button type="button" class="btn-ghost btn-sm" data-toggle="rings">Sky Rings</button>
         <button type="button" class="btn-ghost btn-sm" data-toggle="touch">Touch</button>
+        <button type="button" class="btn-ghost btn-sm active" data-toggle="music">Music: On</button>
         <button type="button" class="btn-ghost btn-sm" data-toggle="invert">Invert Pitch</button>
         <button type="button" class="btn-ghost btn-sm" data-toggle="refill">Refill</button>
         <button type="button" class="btn-ghost btn-sm" data-toggle="reset">Reset</button>
@@ -452,6 +457,13 @@ export class OverlayUI {
       touchBtn.classList.toggle('active', Boolean(on));
     });
 
+    const musicBtn = this.envDrawer.querySelector('[data-toggle="music"]');
+    musicBtn?.addEventListener('click', () => {
+      const on = this.callbacks.onToggleMusic?.();
+      musicBtn.textContent = `Music: ${on ? 'On' : 'Off'}`;
+      musicBtn.classList.toggle('active', Boolean(on));
+    });
+
     const invertBtn = this.envDrawer.querySelector('[data-toggle="invert"]');
     invertBtn.addEventListener('click', () => {
       const inv = this.callbacks.onToggleInvert?.();
@@ -541,14 +553,39 @@ export class OverlayUI {
     this.root.appendChild(this.toast);
   }
 
+  getBriefingForLocation(id) {
+    return AI_BRIEFINGS[id] || null;
+  }
+
+  _updateBriefBar() {
+    if (!this.aiBriefEl) return;
+    const info = this.getBriefingForLocation(this.selectedLocation?.id);
+    if (!info) {
+      this.aiBriefEl.classList.add('hidden');
+      return;
+    }
+    this.aiBriefEl.classList.remove('hidden');
+    this.aiBriefEl.innerHTML = `
+      <div class="ai-brief-head">
+        <strong>${info.callsign}</strong>
+        <span class="pick-tag">${info.freq} MHz</span>
+      </div>
+      <div>${info.brief}</div>
+      <div class="ai-brief-tip">Tip: ${info.tip}</div>
+    `;
+  }
+
   renderAircraftCards() {
     this.aircraftListEl.innerHTML = AIRCRAFT_LIST.map((a) => `
-      <button type="button" class="pick-card ${a.id === this.selectedAircraft ? 'selected' : ''}" data-aircraft="${a.id}">
-        <div class="pick-top">
-          <strong>${a.name}</strong>
-          <span class="pick-tag" style="color:${a.accent}">${a.role}</span>
+      <button type="button" class="pick-card pick-card-media ${a.id === this.selectedAircraft ? 'selected' : ''}" data-aircraft="${a.id}">
+        <img class="pick-thumb" src="./ai-assets/cards/${a.id}.webp" loading="lazy" alt="" onerror="this.remove()" />
+        <div class="pick-body">
+          <div class="pick-top">
+            <strong>${a.name}</strong>
+            <span class="pick-tag" style="color:${a.accent}">${a.role}</span>
+          </div>
+          <span class="pick-meta">${a.specs}</span>
         </div>
-        <span class="pick-meta">${a.specs}</span>
       </button>
     `).join('');
 
@@ -564,6 +601,7 @@ export class OverlayUI {
             this.startMode = def.onRunway ? 'runway' : 'airborne';
             this._syncSpawnButtons();
             this.renderLocationCards(PRESET_LOCATIONS);
+            this._updateBriefBar();
           }
         }
       });
@@ -590,6 +628,7 @@ export class OverlayUI {
           this.startMode = picked.onRunway ? 'runway' : 'airborne';
           this._syncSpawnButtons();
           this.renderLocationCards(list, targetEl, false);
+          this._updateBriefBar();
         } else {
           this.hideFlyTo();
           this.callbacks.onTeleport?.(picked);

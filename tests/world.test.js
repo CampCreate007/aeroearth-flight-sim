@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { pickBuildingColor, pickBuildingHeight } from '../src/world/OsmWorldManager.js';
+import { pickBuildingColor, pickBuildingHeight, OsmWorldManager } from '../src/world/OsmWorldManager.js';
 import { ReplayManager } from '../src/world/ReplayManager.js';
 import { createFlightState } from '../src/physics/FlightPhysics.js';
 import { AIRCRAFT_LIST, getAircraftConfig } from '../src/aircraft/aircraftConfigs.js';
+import { CockpitInterior } from '../src/aircraft/CockpitInterior.js';
+import { ELEV_TILE_SIZE, extractDemSubTile } from '../src/terrain/TileLoader.js';
+import { PRESET_LOCATIONS } from '../src/geo/locations.js';
+import { SoundEngine } from '../src/audio/SoundEngine.js';
+import AI_BRIEFINGS from '../src/data/aiBriefings.json';
 import {
   createAircraftModel,
   createLoftedWingGeometry,
@@ -22,6 +27,74 @@ describe('OSM Helpers, Replay Manager & 3D Aircraft Models', () => {
     expect(low[0]).toBeGreaterThan(low[2]);
     const hex = pickBuildingColor({ colour: '#ff0000' }, 20);
     expect(hex[0]).toBeGreaterThan(0.9);
+  });
+
+  it('extracts bilinearly interpolated 256x256 DEM sub-tiles cleanly', () => {
+    const parent = new Float32Array(ELEV_TILE_SIZE * ELEV_TILE_SIZE);
+    for (let y = 0; y < ELEV_TILE_SIZE; y++) {
+      for (let x = 0; x < ELEV_TILE_SIZE; x++) {
+        parent[y * ELEV_TILE_SIZE + x] = x + y * 2;
+      }
+    }
+    const sub = extractDemSubTile(parent, 1, 0, 1);
+    expect(sub).toBeInstanceOf(Float32Array);
+    expect(sub.length).toBe(ELEV_TILE_SIZE * ELEV_TILE_SIZE);
+    // Top-left of right-upper quadrant (x=127.5, y=0) -> ~127.5
+    expect(sub[0]).toBeCloseTo(127.5, 1);
+    // Bottom-right of right-upper quadrant (x=255, y=127.5) -> 255 + 255 = 510
+    expect(sub[sub.length - 1]).toBeCloseTo(510, 1);
+  });
+
+  it('detects building wall push-out and rooftop landing via checkBuildingCollision', () => {
+    const mockMgr = {
+      enabled: true,
+      tiles: new Map([
+        [
+          '14/0/0',
+          {
+            tileCenter: { x: 100, z: 200 },
+            colliders: [{ minX: -10, maxX: 10, minZ: -10, maxZ: 10, baseY: 0, topY: 50 }]
+          }
+        ]
+      ])
+    };
+    const wallHit = OsmWorldManager.prototype.checkBuildingCollision.call(mockMgr, 100 - 10.5, 25, 200, 1.5, 0.5);
+    expect(wallHit?.hit).toBe(true);
+    expect(wallHit.normalX).toBe(-1);
+    expect(wallHit.pushX).toBeLessThan(0);
+
+    const roofHit = OsmWorldManager.prototype.checkBuildingCollision.call(mockMgr, 100, 50.8, 200, 1.5, 0.5);
+    expect(roofHit?.onRoof).toBe(true);
+    expect(roofHit.roofY).toBe(50);
+
+    const clear = OsmWorldManager.prototype.checkBuildingCollision.call(mockMgr, 150, 25, 200, 1.5, 0.5);
+    expect(clear).toBeNull();
+  });
+
+  it('excludes buildings inside the curated runway corridor via isInsideRunwayCorridor', () => {
+    const mockMgr = {
+      curatedRunway: { lat: 37.6152, lon: -122.3583, elevation: 4, headingDeg: 0, lengthM: 3000, widthM: 60 },
+      origin: {
+        latLonToLocal: () => ({ x: 0, y: 0, z: 0 })
+      }
+    };
+    // Dead center along runway (heading 0 -> -Z)
+    expect(OsmWorldManager.prototype.isInsideRunwayCorridor.call(mockMgr, 0, -1500)).toBe(true);
+    // Approach overrun pad (-150m behind threshold)
+    expect(OsmWorldManager.prototype.isInsideRunwayCorridor.call(mockMgr, 10, 150)).toBe(true);
+    // Safe terminal building 250m east of centerline
+    expect(OsmWorldManager.prototype.isInsideRunwayCorridor.call(mockMgr, 250, -1500)).toBe(false);
+    // Far past departure end
+    expect(OsmWorldManager.prototype.isInsideRunwayCorridor.call(mockMgr, 0, -3500)).toBe(false);
+  });
+
+  it('builds all 5 bespoke 3D CockpitInterior styles safely without DOM canvas', () => {
+    const cam = new THREE.PerspectiveCamera();
+    const cockpit = new CockpitInterior(cam);
+    for (const style of ['drone', 'fighter', 'airliner', 'cropduster', 'bushplane']) {
+      expect(() => cockpit.buildForStyle(style)).not.toThrow();
+      expect(cockpit.group.children.length).toBeGreaterThan(2);
+    }
   });
 
   it('records replay frames within cap and interpolates cleanly', () => {
@@ -116,6 +189,60 @@ describe('OSM Helpers, Replay Manager & 3D Aircraft Models', () => {
       expect(size.x).toBeGreaterThan(minSpan);
       expect(size.x).toBeLessThan(maxSpan);
       expect(size.y / size.x).toBeLessThan(0.55);
+    }
+  });
+
+  it('provides valid AI flight briefings for every preset location', () => {
+    expect(PRESET_LOCATIONS.length).toBeGreaterThanOrEqual(11);
+    for (const loc of PRESET_LOCATIONS) {
+      const b = AI_BRIEFINGS[loc.id];
+      expect(b, `missing briefing for ${loc.id}`).toBeDefined();
+      expect(typeof b.callsign).toBe('string');
+      expect(b.callsign.length).toBeGreaterThan(2);
+      expect(typeof b.freq).toBe('string');
+      expect(b.freq).toMatch(/^\d{3}\.\d{2}$/);
+      expect(typeof b.brief).toBe('string');
+      expect(b.brief.length).toBeGreaterThan(10);
+      expect(typeof b.tip).toBe('string');
+      expect(b.tip.length).toBeGreaterThan(5);
+    }
+  });
+
+  it('manages adaptive music mode, toggle, and ATC safely in headless Node', () => {
+    const sound = new SoundEngine();
+    expect(sound.musicEnabled).toBe(true);
+    expect(() => sound.setMusicForAircraft('drone')).not.toThrow();
+    expect(sound.musicMode).toBe('adrenaline');
+    expect(() => sound.setMusicForAircraft('airliner')).not.toThrow();
+    expect(sound.musicMode).toBe('scenic');
+    expect(() => sound.startMusic()).not.toThrow();
+    expect(() => sound.playAtc('takeoff')).not.toThrow();
+    expect(sound.toggleMusic()).toBe(false);
+    expect(sound.toggleMusic()).toBe(true);
+
+    // Regression: toggling music off/on with initialized WebAudio must not recurse
+    const fakeParam = { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {} };
+    const fakeNode = () => ({ connect() {}, start() {}, stop() {}, gain: fakeParam, frequency: fakeParam, type: 'sine' });
+    sound.initialized = true;
+    sound.master = fakeNode();
+    sound.ctx = {
+      currentTime: 0,
+      createGain: fakeNode,
+      createOscillator: fakeNode,
+      createBiquadFilter: fakeNode,
+      close: async () => {}
+    };
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      sound.musicStarted = true;
+      sound.musicEnabled = true;
+      expect(() => sound._startSynthMusic()).not.toThrow();
+      expect(sound.toggleMusic()).toBe(false);
+      expect(sound.toggleMusic()).toBe(true);
+    } finally {
+      globalThis.window = origWindow;
+      sound.dispose();
     }
   });
 });
